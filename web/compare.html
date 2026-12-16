@@ -15,10 +15,11 @@
 </style></head>
 <body><main></main>
 <script>
-// Which detectors, side by side: compare.html?show=board,triple,rider (any of them, in that order), or the older
+// Which detectors, side by side: compare.html?show=board,triple,rider,scout (any of them, in that order), or the older
 // ?a=board&b=triple; default board vs rider. Ids are the live_bridge.py names.
 const q = new URLSearchParams(location.search);
-const T = { board: ['Single radio board', 'SP32-B'], triple: ['Three-radio board', '3 x ESP32-C5'], rider: ['Dronetag RIDER', 'over USB'] };
+const T = { board: ['Single radio board', 'SP32-B'], triple: ['Three-radio board', '3 x ESP32-C5'], rider: ['Dronetag RIDER', 'over USB'],
+            scout: ['Dronetag Scout', 'over the network'] };
 const ids = q.get('show') ? q.get('show').split(',') : [q.get('a') || 'board', q.get('b') || 'rider'];
 const COLORS = ['#22d3ee', '#f97316', '#a3e635', '#e879f9'];
 const main = document.querySelector('main');

@@ -98,82 +98,126 @@
   </button>
 </div>
 
+<div id="sheet-blur"></div>
 <section id="sheet" class="glass-solid">
   <div class="grab" id="grab"><span></span></div>
   <div id="sheet-inner"></div>
 </section>
 
 <div id="settings" class="modal hidden">
-  <div class="modal-card glass-solid">
-    <div class="modal-head"><div class="modal-title">Settings</div><button class="icon-btn plain" data-close aria-label="Close">✕</button></div>
-    <div class="set-h">General</div>
-    <div class="set-card">
-      <div class="set set-static"><div><div class="set-name">Appearance</div><div class="set-sub">Dark or light panels</div></div>
+  <div class="modal-card glass-solid pull">
+    <div class="grab"><span></span></div>
+    <div class="modal-head"><button class="back hidden" id="set-back" aria-label="Back to Settings"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div class="modal-title" id="set-title">Settings</div><button class="icon-btn plain" data-close aria-label="Close">✕</button></div>
+    <div class="modal-body">
+    <div class="set-page" data-page="main">
+      <section class="set-card grp hidden" id="grp-account"><h3 class="grp-h"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c.8-3.8 3.7-6 7.5-6s6.700 2.200 7.500 6"/></svg>Account</h3>
+        <button class="set go" data-go="account"><div><div class="set-name" id="acct-name">Sign in</div><div class="set-sub" id="acct-sub">See your drone detectors anywhere</div></div><svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      </section>
+      <section class="set-card grp"><h3 class="grp-h"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1.600" fill="currentColor"/><path d="M8.500 15.500a5 5 0 0 1 0-7M15.500 8.500a5 5 0 0 1 0 7M5.300 18.700a9.500 9.500 0 0 1 0-13.400M18.700 5.300a9.500 9.500 0 0 1 0 13.400"/></svg>Drone detector</h3>
+        <button class="set go hidden" id="row-mine"><div><div class="set-name">My drone detectors</div><div class="set-sub" id="mine-sub">Sign in to see them from anywhere</div></div><svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button class="set go hidden" id="row-hh" data-go="hh"><div><div class="set-name" id="hh-name">Add a drone detector</div><div class="set-sub" id="hh-sub">Not paired</div></div><svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button class="set go" id="row-receiver" data-go="receiver"><div><div class="set-name">Receiver</div><div class="set-sub">USB receiver and phone radios</div></div><svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      </section>
+      <section class="set-card grp"><h3 class="grp-h"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4 3.500 6.500v13L9 17l6 2.500 5.500-2.500V4L15 6.500 9 4zM9 4v13M15 6.500v13"/></svg>Map</h3>
+        <button class="set go" data-go="map"><div><div class="set-name">Shown on the map</div><div class="set-sub">Airspace, property lines and wind</div></div><svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button class="set go hidden" id="row-areas" data-go="areas"><div><div class="set-name">Saved areas</div><div class="set-sub" id="areas-sub">Maps for when there is no signal</div></div><svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button class="set go" data-go="google"><div><div class="set-name">Google satellite</div><div class="set-sub" id="gkey-sub">Use your own Google Maps key</div></div><svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      </section>
+      <section class="set-card grp"><h3 class="grp-h"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6.500" y="2.500" width="11" height="19" rx="2.800"/><path d="M11 18.300h2"/></svg>App</h3>
+        <button class="set go" data-go="look"><div><div class="set-name">Appearance</div><div class="set-sub">Dark or light panels, and the glass</div></div><svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <label class="set"><div><div class="set-name">Alert sound</div><div class="set-sub">Sound and buzz for new drones</div></div><input type="checkbox" data-set="alertSound"><span class="sw"></span></label>
+        <label class="set"><div><div class="set-name">Keep screen on</div><div class="set-sub">For the dash mount</div></div><input type="checkbox" data-set="keepScreenOn"><span class="sw"></span></label>
+        <label class="set hidden" id="set-island"><div><div class="set-name">Dynamic Island icon</div><div class="set-sub">Also shows on the Lock Screen</div></div><input type="checkbox" data-set="island"><span class="sw"></span></label>
+        <button class="set go" data-go="updates"><div><div class="set-name">App updates</div><div class="set-sub" id="upd-row">Checks for updates every 2 minutes</div></div><svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="set-buttons hidden" id="upd-ready"><button class="btn primary" id="btn-upd-install">Install update</button></div>
+      </section>
+      <section class="set-card grp"><h3 class="grp-h"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.200"/><path d="M9.400 9.300a2.700 2.700 0 0 1 5.200.9c0 1.800-2.600 2.300-2.600 3.800"/><path d="M12 17.100v.01"/></svg>Help</h3>
+        <label class="set"><div><div class="set-name">Demo flight</div><div class="set-sub">Made-up drones to show the app</div></div><input type="checkbox" data-set="demo"><span class="sw"></span></label>
+        <button class="set go" id="btn-report"><div><div class="set-name">Report a problem</div><div class="set-sub">Saves the map and detector data</div></div><svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      </section>
+    </div>
+    <div class="set-page hidden" data-page="account" data-title="Account">
+    </div>
+    <div class="set-page hidden" data-page="hh" data-title="Drone detector">
+      <div class="set-card" id="hh-card"></div>
+    </div>
+    <div class="set-page hidden" data-page="receiver" data-title="Receiver">
+      <div class="set-card">
+        <label class="set" id="set-phone"><div><div class="set-name">Phone's own radios</div><div class="set-sub">Also hear drones close by with the phone's own Bluetooth and Wi-Fi. Short range only. DJI drones need a scanner: the phone can't pick up their Wi-Fi Remote ID.<span id="phone-caps"></span></div></div><input type="checkbox" data-set="phone"><span class="sw"></span></label>
+        <label class="set" id="set-rider"><div><div class="set-name">Dronetag RIDER</div><div class="set-sub">Also show the drones a RIDER hears, over Bluetooth. Turning it off forgets the RIDER.</div></div><input type="checkbox" data-set="rider"><span class="sw"></span></label>
+        <div class="set-key"><div class="set-name">USB receiver</div><div class="set-sub">If it stops, this tries it again at once.</div><div class="set-buttons"><button class="btn" id="btn-reconnect">Reconnect receiver</button></div></div>
+      </div>
+    </div>
+    <div class="set-page hidden" data-page="map" data-title="Shown on the map">
+      <div class="set-card">
+        <label class="set"><div><div class="set-name">Airspace and airports</div><div class="set-sub">FAA Class B, C, D, E and airports</div></div><input type="checkbox" data-set="airspace"><span class="sw"></span></label>
+        <label class="set"><div><div class="set-name">Property lines</div><div class="set-sub">Parcels and owner names when zoomed in (Ohio only for now)</div></div><input type="checkbox" id="parcel-toggle"><span class="sw"></span></label>
+        <label class="set"><div><div class="set-name">Wind</div><div class="set-sub">Speed and direction where you are (Open-Meteo)</div></div><input type="checkbox" data-set="wind"><span class="sw"></span></label>
+        <label class="set"><div><div class="set-name">Road and place names</div><div class="set-sub">Labels over the aerial map</div></div><input type="checkbox" data-set="labels"><span class="sw"></span></label>
+        <label class="set"><div><div class="set-name">Planes and helicopters</div><div class="set-sub">ADS-B within 15 nm (adsb.lol)</div></div><input type="checkbox" data-set="aircraft"><span class="sw"></span></label>
+        <label class="set"><div><div class="set-name">3D flight trail</div><div class="set-sub">Path drawn at the drone's height in 3D view</div></div><input type="checkbox" data-set="trail3d"><span class="sw"></span></label>
+      </div>
+      <div class="set-card">
+        <div class="set-key"><div class="set-name">Clear tracks</div><div class="set-sub">Takes every drone and path off the map now. A drone still flying comes back and alerts again.</div><div class="set-buttons"><button class="btn" id="btn-clear">Clear tracks</button></div></div>
+      </div>
+    </div>
+    <div class="set-page hidden" data-page="areas" data-title="Saved areas">
+      <div class="set-card" id="areas-card"></div>
+    </div>
+    <div class="set-page hidden" data-page="google" data-title="Google satellite">
+      <div class="set-card">
+        <div class="set-key"><div class="set-name">Google Maps API key</div>
+        <div class="set-sub">For Google satellite imagery (Google Map Tiles API). Saved only on this phone.</div>
+        <input id="gkey" type="password" placeholder="Paste your key here" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+      </div>
+    </div>
+    <div class="set-page hidden" data-page="look" data-title="Appearance">
+      <div class="set-card">
+        <div class="set set-static"><div><div class="set-name">Appearance</div><div class="set-sub">Dark or light panels</div></div>
         <div class="seg" id="theme-seg" role="radiogroup" aria-label="Appearance"><button data-theme-opt="dark" role="radio">Dark</button><button data-theme-opt="light" role="radio">Light</button></div></div>
       <div class="set set-static set-col"><div class="set-name">Glass</div><div class="set-sub">Really light on the left, clear in the middle, almost black on the right</div>
         <div class="slider-row"><span>Light</span><input type="range" id="glass-slider" min="0" max="100" step="1" value="68" aria-label="Glass tone"><span>Dark</span></div></div>
-      <label class="set"><div><div class="set-name">Keep screen on</div><div class="set-sub">For the dash mount</div></div><input type="checkbox" data-set="keepScreenOn"><span class="sw"></span></label>
-      <label class="set"><div><div class="set-name">Alert sound</div><div class="set-sub">Sound and vibration for new-drone alerts</div></div><input type="checkbox" data-set="alertSound"><span class="sw"></span></label>
+      </div>
     </div>
-    <div class="set-h">Map</div>
-    <div class="set-card">
-      <label class="set"><div><div class="set-name">3D flight trail</div><div class="set-sub">Path drawn at the drone's height in 3D view</div></div><input type="checkbox" data-set="trail3d"><span class="sw"></span></label>
-      <label class="set"><div><div class="set-name">Airspace and airports</div><div class="set-sub">FAA Class B, C, D, E and airports</div></div><input type="checkbox" data-set="airspace"><span class="sw"></span></label>
-      <label class="set"><div><div class="set-name">Wind</div><div class="set-sub">Speed and direction where you are (Open-Meteo)</div></div><input type="checkbox" data-set="wind"><span class="sw"></span></label>
-      <label class="set"><div><div class="set-name">Road and place names</div><div class="set-sub">Labels over the aerial map</div></div><input type="checkbox" data-set="labels"><span class="sw"></span></label>
-      <label class="set"><div><div class="set-name">Planes and helicopters</div><div class="set-sub">ADS-B within 15 nm (adsb.lol)</div></div><input type="checkbox" data-set="aircraft"><span class="sw"></span></label>
+    <div class="set-page hidden" data-page="updates" data-title="App updates">
+      <div class="set-card">
+        <div class="set-key"><div class="set-name" id="upd-ver">Drone Detector</div><div class="set-sub" id="upd-sub">Checks for updates every 2 minutes</div>
+          <div class="set-buttons"><button class="btn" id="btn-upd-check">Check now</button></div></div>
+      </div>
+      <div class="set-foot set-note" id="set-foot"></div>
     </div>
-    <div class="set-h hidden" id="hh-h">Drone Detector handheld</div>
-    <div class="set-card hidden" id="hh-card"></div>
-    <div class="set-h">Receiver</div>
-    <div class="set-card">
-      <label class="set"><div><div class="set-name">Demo flight</div><div class="set-sub">Made-up flights: a Matrice and a Mavic searching woods, an Agras T50 spraying a field</div></div><input type="checkbox" data-set="demo"><span class="sw"></span></label>
-      <label class="set" id="set-phone"><div><div class="set-name">Phone's own radios</div><div class="set-sub">Also hear drones close by with the phone's own Bluetooth and Wi-Fi. Short range only. DJI drones need a scanner: the phone can't pick up their Wi-Fi Remote ID.<span id="phone-caps"></span></div></div><input type="checkbox" data-set="phone"><span class="sw"></span></label>
-      <label class="set" id="set-rider"><div><div class="set-name">Dronetag RIDER</div><div class="set-sub">Also show the drones a RIDER hears, over Bluetooth. Turning it off forgets the RIDER.</div></div><input type="checkbox" data-set="rider"><span class="sw"></span></label>
-      <div class="set-buttons"><button class="btn" id="btn-reconnect">Reconnect receiver</button><button class="btn" id="btn-clear">Clear tracks</button></div>
     </div>
-    <div class="set-h hidden" id="areas-h">Saved areas</div>
-    <div class="set-card hidden" id="areas-card"></div>
-    <div class="set-h">Google satellite</div>
-    <div class="set-card">
-      <div class="set-key"><div class="set-name">Google Maps API key</div>
-        <div class="set-sub">For Google satellite imagery (Google Map Tiles API). Saved only on this phone.</div>
-        <input id="gkey" type="password" placeholder="Paste your key here" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
-    </div>
-    <div class="set-h">App updates</div>
-    <div class="set-card">
-      <div class="set-key"><div class="set-sub" id="upd-sub">Checks for updates every 2 minutes</div>
-        <div class="set-buttons"><button class="btn" id="btn-upd-check">Check now</button><button class="btn primary hidden" id="btn-upd-install">Install update</button></div></div>
-    </div>
-    <div class="set-h">Help</div>
-    <div class="set-card">
-      <div class="set-key"><div class="set-name">Report a problem</div><div class="set-sub">Saves a screenshot of the map, the detector data and the time on the phone so it can be looked at later.</div>
-        <div class="set-buttons"><button class="btn" id="btn-report">Report a problem</button></div></div>
-    </div>
-    <div class="set-foot" id="set-foot"></div>
   </div>
 </div>
 
 <div id="hh-wifi" class="modal hidden">
-  <div class="modal-card glass-solid">
-    <div class="modal-head"><div class="modal-title">Handheld Wi-Fi</div><button class="icon-btn plain" data-close aria-label="Close">✕</button></div>
+  <div class="modal-card glass-solid pull">
+    <div class="grab"><span></span></div>
+    <div class="modal-head"><div class="modal-title">Drone detector Wi-Fi</div><button class="icon-btn plain" data-close aria-label="Close">✕</button></div>
+    <div class="modal-body">
     <div id="wifi-body"></div>
-    <div class="set-sub" style="margin:12px 2px 4px">The handheld joins 2.4 GHz networks only, and reaches less far than your phone. Hotel and campground networks that need a sign-in page don't work.</div>
+    <div class="set-sub" style="margin:12px 2px 4px">The drone detector joins 2.4 GHz networks only, and reaches less far than your phone. Hotel and campground networks that need a sign-in page don't work.</div>
+    </div>
   </div>
 </div>
 
 <div id="report" class="modal hidden">
-  <div class="modal-card glass-solid">
+  <div class="modal-card glass-solid pull">
+    <div class="grab"><span></span></div>
     <div class="modal-head"><div class="modal-title">Problem report saved</div><button class="icon-btn plain" data-close aria-label="Close">✕</button></div>
+    <div class="modal-body">
     <div class="set-sub" style="margin-bottom:12px">A screenshot of the screen, the detector data and the time are saved on the phone. Add a note if you like.</div>
     <textarea id="report-note" rows="3" placeholder="What looks wrong? (optional)"></textarea>
     <div class="set-buttons"><button class="btn primary" id="btn-report-save">Done</button></div>
+    </div>
   </div>
 </div>
 
 <div id="imagery" class="modal hidden">
-  <div class="modal-card glass-solid">
+  <div class="modal-card glass-solid pull">
+    <div class="grab"><span></span></div>
     <div class="modal-head"><div class="modal-title">Map imagery</div><button class="icon-btn plain" data-close aria-label="Close">✕</button></div>
+    <div class="modal-body">
     <button class="img-opt" data-base="latest"><img class="thumb" data-thumb="latest" alt="">
       <div class="img-txt"><div class="set-name">Satellite · latest <span class="needs-data">Needs data</span></div><div class="set-sub" id="cap-latest">Esri World Imagery, newest available</div></div><span class="radio"></span></button>
     <button class="img-opt" data-base="google"><img class="thumb" data-thumb="google" alt="">
@@ -195,10 +239,14 @@
     <div class="set-sub" id="save-area-prog" style="padding:0 4px 8px"></div>
     <div class="sh-section">Imagery history here <span class="needs-data">Needs data</span></div>
     <div id="hist-list"></div>
+    </div>
   </div>
 </div>
 
 <script src="vendor/maplibre-gl.js"></script>
+<script src="parcels.js"></script>
 <script src="app.js"></script>
+<script src="detectors.js"></script>
+<script src="cloud.js"></script>
 </body>
 </html>
