@@ -2513,7 +2513,7 @@
     const X = t => ((t1 > t0 ? (t - t0) / (t1 - t0) : 1) * W).toFixed(1), Y = h => (H - 3 - (h / hmax) * (H - 8)).toFixed(1);
     const pts = tr.map(p => `${X(p[0])},${Y(p[3])}`).join(' L');
     return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><defs><linearGradient id="sg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#9fc928" stop-opacity=".55"/><stop offset="1" stop-color="#9fc928" stop-opacity="0"/></linearGradient></defs>
+      <stop offset="0" style="stop-color:var(--brand)" stop-opacity=".55"/><stop offset="1" style="stop-color:var(--brand)" stop-opacity="0"/></linearGradient></defs>
       <path d="M${X(t0)},${H} L${pts} L${X(t1)},${H} Z" fill="url(#sg)"/>
       <path d="M${pts}" fill="none" stroke="#b8e04a" stroke-width="2.4" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
   }
