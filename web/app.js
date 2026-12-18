@@ -388,6 +388,29 @@
     map.once('idle', go);
     setTimeout(go, 1800);
   }
+  // MapLibre 4.7.1 leaves its "elevation freeze" on after any camera move made without freezeElevation, and while it is
+  // on it ignores ground-height tiles that arrive later. Tilting into 3D before they had loaded (the 1.8 s fallback above,
+  // a slow phone or weak signal) left the camera at sea level, inside the hill: a blurry close-up of trees, no drone.
+  // The locked camera's own zero-length moves (camFrame) re-freeze it every frame and never update the height either.
+  // So when the camera's ground height is more than 30 m off the ground under the map's centre, and no animated move is
+  // under way, lift the freeze: that frame MapLibre itself re-reads the ground (what it does after a drag). The 30 m
+  // keeps the camera from bobbing over small bumps as it circles. _elevationFreeze is MapLibre's own field: recheck it if
+  // MapLibre is updated.
+  function liftFreeze() {
+    if (!S.mode3d || !map.terrain || !map._elevationFreeze || map.isEasing()) return;
+    let off = 0;
+    try { off = Math.abs(map.terrain.getElevationForLngLatZoom(map.getCenter(), map.transform.tileZoom) - map.transform.elevation); } catch (e) { return; }
+    if (off > 30) { map._elevationFreeze = false; map.triggerRepaint(); }
+  }
+  // and each time a ground-height tile lands in 3D (the camera may be standing still, so camFrame isn't moving it)
+  let demSync = 0;
+  const syncGround = () => {
+    demSync = 0;
+    if (!S.mode3d || !map.getTerrain()) return;
+    if (map.isMoving() || S.touching) { demSync = setTimeout(syncGround, 400); return; }   // after the move or gesture
+    liftFreeze();
+  };
+  map.on('data', e => { if (e.sourceId === 'dem' && e.tile && S.mode3d && !demSync) demSync = setTimeout(syncGround, 60); });
   map.on('zoomend', () => { if (S.st && S.mode3d) render3d(); });
   // In 3D, lift each drone's tag up to the drone's real height so it sits on the floating model and path
   // (it used to stay on the ground underneath, making the path look like it ran beside the drone).
@@ -1979,6 +2002,7 @@
     CAM.moving = true;
     map.easeTo({ center: CAM.c, zoom: w.zoom, bearing: w.bearing, pitch: w.pitch, offset: w.offset || [0, 0], padding: pad(), duration: 0 });
     CAM.moving = false;
+    liftFreeze();   // that move froze the camera's ground height again (see liftFreeze)
     const c2 = map.getCenter(); CAM.lastPut = { c: CAM.c.slice(), cc: [c2.lng, c2.lat] };
   }
   function camRun() { if (camLocked() && !CAM.raf) { CAM.last = 0; CAM.raf = requestAnimationFrame(camFrame); } }
@@ -2083,6 +2107,7 @@
     CAM.moving = true;
     map.easeTo({ center: CAM.c || [d.lon, d.lat], bearing: b, pitch: p, offset: liftOffset({ lat: d.lat, height: Z.above }, p, map.getZoom()), padding: pad(), duration: 0 });
     CAM.moving = false;
+    liftFreeze();
   });
   const camUp = e => { camPtr.delete(e.pointerId); if (!camPtr.size) CAM.drag = null; };
   cv.addEventListener('pointerup', camUp); cv.addEventListener('pointercancel', camUp);
@@ -2515,7 +2540,7 @@
     return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><defs><linearGradient id="sg" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" style="stop-color:var(--brand)" stop-opacity=".55"/><stop offset="1" style="stop-color:var(--brand)" stop-opacity="0"/></linearGradient></defs>
       <path d="M${X(t0)},${H} L${pts} L${X(t1)},${H} Z" fill="url(#sg)"/>
-      <path d="M${pts}" fill="none" stroke="#b8e04a" stroke-width="2.4" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
+      <path d="M${pts}" fill="none" style="stroke:var(--brand-hi)" stroke-width="2.4" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
   }
   function renderDetail(d) {
     const live = isLive(d), p = me();
