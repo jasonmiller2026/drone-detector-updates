@@ -3019,11 +3019,31 @@
     haptic();
   });
   hhCard.addEventListener('pointerdown', e => { if (e.target.closest('input[type=range]')) hhHold = Date.now() + 60000; });
+  // hand-21: the light follows the brightness slider while it moves. The handheld saves every setting to its flash,
+  // so the moves go at most one per 200 ms (the light itself updates every 100 ms), and the final value on release.
+  const HH_LIVE_MS = 200;
+  let hhLiveT = 0, hhLiveTimer = 0;
+  const hhSetCmd = (k, v) => A.handheldCmd(JSON.stringify({ cmd: 'settings.set', settings: { [k]: v } }));
+  hhCard.addEventListener('input', e => {
+    const r = e.target.closest('[data-hh-set="led_pct"]'); if (!r || !A) return;
+    hhHold = Date.now() + 60000;
+    clearTimeout(hhLiveTimer);
+    const go = () => { hhLiveT = Date.now(); hhSetCmd('led_pct', +r.value); };
+    const wait = hhLiveT + HH_LIVE_MS - Date.now();
+    if (wait <= 0) go(); else hhLiveTimer = setTimeout(go, wait);
+  });
   hhCard.addEventListener('change', e => {
     const r = e.target.closest('[data-hh-set]'), c = e.target.closest('[data-hh-bool]');
     hhHold = Date.now() + 1500;   // give the handheld a moment to answer before re-drawing
-    if (r && A) A.handheldCmd(JSON.stringify({ cmd: 'settings.set', settings: { [r.dataset.hhSet]: +r.value } }));
-    if (c && A) A.handheldCmd(JSON.stringify({ cmd: 'settings.set', settings: { [c.dataset.hhBool]: c.checked } }));
+    if (r && A) {
+      const k = r.dataset.hhSet, v = +r.value;
+      if (k === 'led_pct') clearTimeout(hhLiveTimer);
+      hhSetCmd(k, v);
+      // a short beep at the new loudness once the slider is let go; the handheld runs commands in order, so the
+      // setting is in place before the beep plays. At 0 % it stays silent, as the buzzer is off.
+      if (k === 'buzzer_pct' && v > 0) A.handheldCmd(JSON.stringify({ cmd: 'beep', ms: 300 }));
+    }
+    if (c && A) hhSetCmd(c.dataset.hhBool, c.checked);
     e.stopPropagation();
   });
   // ---------- the handheld's Wi-Fi screen (spec wifi-1..6). HandheldWifi.kt runs Espressif's provisioning over Bluetooth;
