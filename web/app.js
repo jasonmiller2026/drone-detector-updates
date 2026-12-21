@@ -378,11 +378,19 @@
   map.on('pitch', rotateMarkers);
   // Switch 3D on/off only when a tilt has finished: changing terrain mid-animation cancelled the tilt
   // and left the map stuck nearly flat in "3D" (seen on the S24 screen recording).
-  map.on('pitchend', () => { const on = map.getPitch() > 15; if (on !== S.mode3d) { S.mode3d = on; apply3d(); if (S.st) renderMap(); setCam(on ? (camTarget() ? 'orbit' : 'free') : null, true); } });
+  map.on('pitchend', () => { if (CAM.glide) return; const on = map.getPitch() > 15; if (on !== S.mode3d) { S.mode3d = on; apply3d(); if (S.st) renderMap(); setCam(on ? (camTarget() ? 'orbit' : 'free') : null, true); } });
   function go3d(opts) {   // terrain first, wait until its heights have loaded, then tilt (else the scene sits too high)
-    const tilt = () => map.easeTo(Object.assign({ pitch: 62, duration: 1200 }, opts || {}));
-    if (S.mode3d) { tilt(); return; }
-    S.mode3d = true; apply3d();
+    const o = Object.assign({ pitch: 62, duration: 1200 }, opts), was = S.mode3d;
+    if (!was) { S.mode3d = true; apply3d(); }
+    setCam(camTarget() ? 'orbit' : 'free', true);
+    const tilt = () => {
+      CAM.easeUntil = 0;
+      if (!S.mode3d) return;   // back to 2D meanwhile
+      if (!camLocked()) return map.easeTo(o);
+      CAM.zoom = o.zoom; CAM.glide = { ms: o.duration, to: { pitch: o.pitch, bearing: o.bearing } };
+    };
+    if (was) return tilt();
+    CAM.easeUntil = Infinity;
     let done = false;
     const go = () => { if (!done) { done = true; tilt(); } };
     map.once('idle', go);
@@ -391,13 +399,12 @@
   // MapLibre 4.7.1 leaves its "elevation freeze" on after any camera move made without freezeElevation, and while it is
   // on it ignores ground-height tiles that arrive later. Tilting into 3D before they had loaded (the 1.8 s fallback above,
   // a slow phone or weak signal) left the camera at sea level, inside the hill: a blurry close-up of trees, no drone.
-  // The locked camera's own zero-length moves (camFrame) re-freeze it every frame and never update the height either.
   // So when the camera's ground height is more than 30 m off the ground under the map's centre, and no animated move is
   // under way, lift the freeze: that frame MapLibre itself re-reads the ground (what it does after a drag). The 30 m
-  // keeps the camera from bobbing over small bumps as it circles. _elevationFreeze is MapLibre's own field: recheck it if
-  // MapLibre is updated.
+  // keeps the camera from bobbing over small bumps. _elevationFreeze is MapLibre's own field: recheck it if MapLibre is
+  // updated. A camera locked on a drone is left alone: it is frozen on purpose, at the drone's height (camPut).
   function liftFreeze() {
-    if (!S.mode3d || !map.terrain || !map._elevationFreeze || map.isEasing()) return;
+    if (CAM.held || !S.mode3d || !map.terrain || !map._elevationFreeze || map.isEasing()) return;
     let off = 0;
     try { off = Math.abs(map.terrain.getElevationForLngLatZoom(map.getCenter(), map.transform.tileZoom) - map.transform.elevation); } catch (e) { return; }
     if (off > 30) { map._elevationFreeze = false; map.triggerRepaint(); }
@@ -411,7 +418,7 @@
     liftFreeze();
   };
   map.on('data', e => { if (e.sourceId === 'dem' && e.tile && S.mode3d && !demSync) demSync = setTimeout(syncGround, 60); });
-  map.on('zoomend', () => { if (S.st && S.mode3d) render3d(); });
+  map.on('zoomend', () => { if (S.st && S.mode3d && !CAM.glide) render3d(); });
   // In 3D, lift each drone's tag up to the drone's real height so it sits on the floating model and path
   // (it used to stay on the ground underneath, making the path look like it ran beside the drone).
   function float3dMarkers() {
@@ -1849,6 +1856,7 @@
 
   // ------------------------------------------------------------------ camera
   function flyTo(lat, lon, zoom) {
+    if (camLocked()) setCam('free', true);   // else the locked camera takes the map straight back to its drone
     map.easeTo({ center: [lon, lat], zoom: Math.max(map.getZoom(), zoom || 15), duration: 900, padding: pad() });
   }
   function fitAll(onlyLive) {
@@ -1873,31 +1881,29 @@
     const p = me();
     if (p) { map.jumpTo({ center: [p.lon, p.lat], zoom: 14 }); S.fitted = true; }
   }
-  // In a tilt a drone at height h shows h*sin(pitch)/(metres per pixel) above its ground spot; put the ground spot that much
-  // (a bit over half) below mid-screen so the floating drone itself sits in the middle
-  function liftOffset(d, pitch, zoom) {
-    if (pitch < 15) return [0, 0];
-    const mppz = 40075016.7 * Math.cos(rad(d.lat)) / (512 * 2 ** zoom);
-    return [0, Math.round(Math.min(260, Math.max(0, d.height || 0) * Math.sin(rad(pitch)) / mppz) * 0.55)];
-  }
   function followCam() {
     // never fight fingers that are turning or tilting the map, or a camera move already running (it cancelled the 3D tilt)
     if (!S.follow || S.kind !== 'drone' || S.touching || map.isMoving()) return;
     const d = S.st.drones.find(x => x.id === S.sel);
     if (S.mode3d && CAM.mode) return;   // 3D has its own camera (below)
-    if (d && hasPos(d)) map.easeTo({ center: [d.lon, d.lat], duration: 900, padding: pad(), offset: liftOffset(d, map.getPitch(), map.getZoom()) });
+    if (d && hasPos(d)) map.easeTo({ center: [d.lon, d.lat], duration: 900, padding: pad() });
   }
   // ------------------------------------------------------------------ 3D camera (Jason 2026-11-11: "I want to be able to move around and
   // be able to see stuff very easily ... It has to be very, very useful and user friendly"). After researching Flightradar24 3D,
   // ForeFlight's 3D replay, Google Earth and Cesium: one-tap camera modes, the camera locked on the selected drone with a one-finger
   // drag circling around it (no two-finger tricks), visible tilt and north buttons, and a "where to look" readout.
+  // Locked means aimed at the drone's own spot in the air, not at the ground under it (Jason 2026-12-21: "it's following the ground
+  // directly beneath the drone"). MapLibre aims at a point on the ground unless its aim height (transform.elevation) is held; camPut
+  // holds it at the drone, so turning, tilting and pinching all pivot on the drone. Its zoom is then the distance to the drone.
   //   Orbit       locked on the drone; drag sideways to circle it, up/down to tilt; pinch to zoom; Spin turns slowly by itself
   //   Follow      behind the drone, looking where it is going
   //   From me     from just behind you toward the drone, with which way and how high to look
   //   From pilot  the same from the pilot's spot
   //   Overview    the whole flight in view, then free
   //   Free        the map moves normally
-  const CAM = { mode: null, spin: false, raf: 0, last: 0, easeUntil: 0, drag: null, c: null, hintAt: 0 };
+  // c, z, pad: the smoothed aim point and screen margins; zoom: Orbit's and Follow's own (null = keep the camera's distance);
+  // turn: finger turning not applied yet; glide: a move into a new view; ext: fingers or another move had the map; held: camPut
+  const CAM = { mode: null, spin: false, raf: 0, last: 0, easeUntil: 0, drag: null, c: null, z: 0, pad: null, zoom: null, turn: { b: 0, p: 0 }, glide: null, ext: false, held: false, put: null, hintAt: 0 };
   const CAM_LOCKED = ['orbit', 'follow', 'me', 'pilot'];
   const camTarget = () => { const d = selDrone(); return d && hasPos(d) ? d : null; };
   const camLocked = () => S.mode3d && CAM_LOCKED.includes(CAM.mode) && !!camTarget();
@@ -1948,62 +1954,100 @@
     const L = lookFrom(obs, d);
     if (L.D < 8 || L.gO == null || L.Z.z == null) return null;
     const back = off(obs.lat, obs.lon, -Math.sin(rad(L.brg)) * 30, -Math.cos(rad(L.brg)) * 30);
-    let zCam = L.gO + Math.max(40, 1.3 * Math.max(0, L.Z.z - L.gO)), f = 0.65, gT = L.gO;
     // room above the screen's working centre (between the header and the sheet) as an angle: put the drone about half way up it
     const P = pad(), H = map.getCanvas().clientHeight || window.innerHeight, yc = P.top + (H - P.top - P.bottom) / 2;
     const focal = (H / 2) / Math.tan(rad((map.transform.fov || 36.87) / 2)), lift = 0.5 * Math.atan(Math.max(20, yc - (S.safeTop + 90)) / focal);
-    for (let k = 0; k < 4; k++) {
-      const aD = Math.atan2(zCam - L.Z.z, L.D + 30);                     // the drone, below the horizon seen from the camera
-      const aT = aD + lift;                                             // aim under it so it floats in the upper half of the view
-      f = clampN(((zCam - gT) / Math.tan(aT) - 30) / L.D, 0.12, 1);
-      if (aT < rad(14)) { zCam = L.gO + (zCam - L.gO) * 1.35 + 10; continue; }   // too flat for the tilt limit: go higher
-      break;
-    }
-    const tLat = obs.lat + (d.lat - obs.lat) * f, tLon = obs.lon + (d.lon - obs.lon) * f;
-    gT = groundOf3d(tLat, tLon); if (gT == null) gT = L.gO;
+    // above the drone, and high enough to look at least 14 degrees down (the tilt limit)
+    const zCam = Math.max(L.gO + Math.max(40, 1.3 * (L.Z.z - L.gO)), L.Z.z + (L.D + 30) * Math.tan(rad(14) - lift));
+    const zT = zCam - (L.D + 30) * Math.tan(Math.atan2(zCam - L.Z.z, L.D + 30) + lift);   // the aim point: in line with the drone, a little under it
     try {
-      const o = map.calculateCameraOptionsFromTo(new maplibregl.LngLat(back[0], back[1]), zCam, new maplibregl.LngLat(tLon, tLat), gT);
-      return { center: [tLon, tLat], zoom: o.zoom, bearing: o.bearing, pitch: clampN(o.pitch, 10, 78) };
+      const o = map.calculateCameraOptionsFromTo(new maplibregl.LngLat(back[0], back[1]), zCam, new maplibregl.LngLat(d.lon, d.lat), zT);
+      return { center: [d.lon, d.lat], z: zT, zoom: o.zoom, bearing: o.bearing, pitch: clampN(o.pitch, 10, 78) };
     } catch (e) { return null; }
   }
   function camWanted(d, dt) {   // the camera this mode wants right now
-    const pitch = map.getPitch(), zoom = map.getZoom();
     if (CAM.mode === 'me' || CAM.mode === 'pilot') {
       const obs = CAM.mode === 'me' ? me() : hasPilot(d) ? { lat: d.pilotLat, lon: d.pilotLon } : null;
       return obs ? povCamera(obs, d) : null;
     }
     const Z = droneZ(d, d.lat, d.lon, d.height);
-    let b = map.getBearing(), p = pitch;
+    let b = map.getBearing(), p = map.getPitch();
     if (CAM.mode === 'follow') {
       const c = iconHeading(d);
       if (c != null) b += angDiff(b, c) * (1 - Math.exp(-dt / 0.9));    // swing round behind it, smoothly
       p += (68 - p) * (1 - Math.exp(-dt / 0.6));
     } else if (CAM.mode === 'orbit' && CAM.spin && !CAM.drag && !S.touching) b += 7 * dt;   // slow turn: the movement shows depth
-    return { center: [d.lon, d.lat], zoom, bearing: b, pitch: p, offset: liftOffset({ lat: d.lat, height: Z.above }, p, zoom) };
+    return { center: [d.lon, d.lat], z: Z.z != null ? Z.z : Z.above, zoom: CAM.zoom, bearing: b, pitch: p };
   }
+  const camOwn = () => CAM.mode === 'orbit' || CAM.mode === 'follow';   // circles the drone (the other two look from a person's spot)
+  /** The zoom at which a camera aimed at this point is as far from it as the camera is now. */
+  function zoomAt(c, z) {
+    const t = map.transform, p = t.getCameraPosition(), D = (p.altitude - t.elevation) / Math.cos(rad(t.pitch));
+    return clampN(map.getZoom() + Math.log2(D / Math.max(5, Math.hypot(dist(p.lngLat.lat, p.lngLat.lng, c[1], c[0]), p.altitude - z))), 9, map.getMaxZoom());
+  }
+  /** Aim the camera at a point in the air. _elevationFreeze and _getTransformForUpdate are MapLibre 4.7.1's own: recheck if it is updated. */
+  function camPut(v) {
+    map.stop();
+    map._elevationFreeze = true; map._getTransformForUpdate().elevation = v.z;
+    CAM.held = true;
+    map.jumpTo({ center: v.c, zoom: v.zoom, bearing: v.b, pitch: v.p, padding: v.pad });
+  }
+  /** Give the map back aimed at the ground, with the view unchanged (what MapLibre does after a pinch). */
+  function camRelease() {
+    if (!CAM.held) return;
+    CAM.held = false; CAM.glide = null; CAM.put = null;
+    map._elevationFreeze = false;
+    if (map.terrain) map.transform.recalculateZoom(map.terrain);
+  }
+  const mix = (a, b, e) => a + (b - a) * e;
+  function camMix(a, b, e) {   // part of the way from one view to another; the distance, not the zoom, changes evenly
+    const pad = {}; for (const k in b.pad) pad[k] = mix(a.pad[k] || 0, b.pad[k], e);
+    return { c: [mix(a.c[0], b.c[0], e), mix(a.c[1], b.c[1], e)], z: mix(a.z, b.z, e), zoom: -Math.log2(mix(2 ** -a.zoom, 2 ** -b.zoom, e)), b: a.b + angDiff(a.b, b.b) * e, p: mix(a.p, b.p, e), pad };
+  }
+  const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
   function camFrame(now) {
     CAM.raf = 0;
-    if (!camLocked()) return;
+    if (!camLocked()) return camRelease();   // the drone is gone
     CAM.raf = requestAnimationFrame(camFrame);
-    const dt = Math.min(0.2, (now - (CAM.last || now)) / 1000); CAM.last = now;
-    if (document.hidden || now < CAM.easeUntil || S.touching && !CAM.drag || (map.isMoving() && !CAM.moving)) return;
-    const d = camTarget(), w = d && camWanted(d, dt);
+    const dt = clampN((now - (CAM.last || now)) / 1000, 0, 0.2); CAM.last = now;
+    if (document.hidden || now < CAM.easeUntil) return;
+    if ((S.touching && !CAM.drag) || map.isMoving()) { CAM.ext = true; return; }   // two fingers, or a move that isn't ours
+    const w = camWanted(camTarget(), dt);
     if (!w) return;
+    if (camOwn() && (CAM.ext || CAM.zoom == null)) w.zoom = CAM.zoom = zoomAt(w.center, w.z);   // a pinch: keep the distance it left
+    if (CAM.ext) { CAM.ext = false; CAM.glide = { ms: 300, ...CAM.glide, from: null }; }
+    const g = CAM.glide, T = CAM.turn, P = pad();
+    if (g && !g.from) {   // it starts from the view as it is
+      const c = map.getCenter();
+      g.t0 = now; g.from = { c: [c.lng, c.lat], z: map.transform.elevation, zoom: map.getZoom(), b: map.getBearing(), p: map.getPitch(), pad: map.getPadding() };
+      CAM.c = null;
+    }
+    if (g && g.to) for (const k in g.to) if (g.to[k] != null) w[k] = g.to[k];
+    if (T.b || T.p) {   // one finger circles and tilts
+      if (g) { delete g.to; g.from.b += T.b; g.from.p = clampN(g.from.p + T.p, 0, 80); }
+      w.bearing += T.b; w.pitch = clampN(w.pitch + T.p, 0, 80); CAM.turn = { b: 0, p: 0 };
+    }
     // live drones report once a second: glide the camera after them; a replay already moves smoothly
-    const k = S.rp ? 1 : 1 - Math.exp(-dt / 0.3);
-    if (!CAM.c || CAM.drag) CAM.c = w.center.slice();
-    else { CAM.c[0] += (w.center[0] - CAM.c[0]) * k; CAM.c[1] += (w.center[1] - CAM.c[1]) * k; }
+    const k = 1 - Math.exp(-dt / 0.3), kd = S.rp ? 1 : k;
+    if (!CAM.c) { CAM.c = w.center.slice(); CAM.z = w.z; CAM.pad = P; }
+    else {
+      CAM.c[0] += (w.center[0] - CAM.c[0]) * kd; CAM.c[1] += (w.center[1] - CAM.c[1]) * kd;
+      CAM.z += (w.z - CAM.z) * (Math.abs(w.z - CAM.z) > 50 ? 1 : kd);   // a jump that big: the ground heights have just loaded
+      for (const i in P) CAM.pad[i] += (P[i] - CAM.pad[i]) * k;
+    }
+    let v = { c: CAM.c, z: CAM.z, zoom: w.zoom, b: w.bearing, p: w.pitch, pad: CAM.pad };
+    if (g) {
+      const e = calm.matches ? 1 : Math.min(1, (now - g.t0) / g.ms);
+      v = camMix(g.from, v, e < 0.5 ? 4 * e ** 3 : 1 - (2 - 2 * e) ** 3 / 2);
+      if (e === 1) CAM.glide = null;
+    }
     if (now - CAM.hintAt > 500) { CAM.hintAt = now; camHint(); }
     // nothing to change (a hovering drone, no spin): leave the map alone instead of redrawing every frame (battery)
-    const cc = map.getCenter(), lp = CAM.lastPut;
-    const same = lp && Math.abs(lp.c[0] - CAM.c[0]) < 2e-7 && Math.abs(lp.c[1] - CAM.c[1]) < 2e-7 && Math.abs(angDiff(map.getBearing(), w.bearing)) < 0.02 &&
-      Math.abs(map.getPitch() - w.pitch) < 0.02 && Math.abs(map.getZoom() - w.zoom) < 0.001 && Math.abs(lp.cc[0] - cc.lng) < 1e-9 && Math.abs(lp.cc[1] - cc.lat) < 1e-9;
-    if (same) return;
-    CAM.moving = true;
-    map.easeTo({ center: CAM.c, zoom: w.zoom, bearing: w.bearing, pitch: w.pitch, offset: w.offset || [0, 0], padding: pad(), duration: 0 });
-    CAM.moving = false;
-    liftFreeze();   // that move froze the camera's ground height again (see liftFreeze)
-    const c2 = map.getCenter(); CAM.lastPut = { c: CAM.c.slice(), cc: [c2.lng, c2.lat] };
+    const c0 = map.getCenter(), q = [v.c[0], v.c[1], v.z, v.zoom, v.b, v.p, v.pad.top, v.pad.bottom], tol = [2e-7, 2e-7, 0.02, 0.001, 0.02, 0.02, 0.5, 0.5], lp = CAM.put;
+    if (!g && lp && q.every((x, i) => Math.abs(x - lp.q[i]) < tol[i]) && Math.abs(lp.at[0] - c0.lng) < 1e-9 && Math.abs(lp.at[1] - c0.lat) < 1e-9) return;
+    camPut(v);
+    const c1 = map.getCenter(); CAM.put = { q, at: [c1.lng, c1.lat] };
+    if (g && !CAM.glide) render3d();   // zoomend was skipped while it glided
   }
   function camRun() { if (camLocked() && !CAM.raf) { CAM.last = 0; CAM.raf = requestAnimationFrame(camFrame); } }
   function camGestures() {   // locked on a drone: one finger circles it, pinch and wheel zoom about it
@@ -2014,8 +2058,9 @@
   function setCam(mode, quiet) {
     if (!S.mode3d) mode = null;
     if (mode && CAM_LOCKED.includes(mode) && !camTarget()) mode = 'free';
-    CAM.mode = mode; CAM.c = null;
+    CAM.mode = mode; CAM.turn = { b: 0, p: 0 }; CAM.easeUntil = 0;
     if (mode !== 'orbit') CAM.spin = false;
+    if (!camLocked()) camRelease();
     S.follow = false;
     camGestures(); camUI();
     if (!mode) return;
@@ -2033,13 +2078,8 @@
       return;
     }
     if (mode === 'free') return;
-    if (!quiet && d) {   // glide into the new view, then the frame loop keeps it
-      const w = camWanted(d, 0);
-      if (w && (mode === 'orbit' || mode === 'follow') && w.zoom < 15.5) {   // picked from far out: move in close to the drone
-        w.zoom = 16.3; w.offset = liftOffset({ lat: d.lat, height: droneZ(d, d.lat, d.lon, d.height).above }, w.pitch, w.zoom);
-      }
-      if (w) { CAM.easeUntil = performance.now() + 750; map.easeTo({ center: w.center, zoom: w.zoom, bearing: w.bearing, pitch: w.pitch, offset: w.offset || [0, 0], padding: pad(), duration: 700, freezeElevation: true }); }
-    }
+    CAM.zoom = quiet || !camOwn() ? null : (CAM.zoom || map.getZoom()) < 15.5 ? 16.3 : (CAM.zoom || map.getZoom());   // from far out: move in close
+    CAM.glide = { ms: 700 };   // into the new view; the frame loop then keeps it
     camRun();
   }
   function camHint() {
@@ -2100,20 +2140,19 @@
     const dx = e.clientX - g.x, dy = e.clientY - g.y;
     if (!g.moved && Math.hypot(dx, dy) < 4) return;
     g.moved = true; g.x = e.clientX; g.y = e.clientY;
-    if (CAM.mode !== 'orbit') { CAM.mode = 'orbit'; camUI(); }          // taking hold of a preset view turns it into an orbit
-    const d = camTarget(); if (!d) return;
-    const p = clampN(map.getPitch() - dy * 0.3, 0, 80), b = map.getBearing() - dx * 0.35;
-    const Z = droneZ(d, d.lat, d.lon, d.height);
-    CAM.moving = true;
-    map.easeTo({ center: CAM.c || [d.lon, d.lat], bearing: b, pitch: p, offset: liftOffset({ lat: d.lat, height: Z.above }, p, map.getZoom()), padding: pad(), duration: 0 });
-    CAM.moving = false;
-    liftFreeze();
+    if (performance.now() < CAM.easeUntil) return;   // still tilting into 3D
+    if (CAM.mode !== 'orbit') {          // taking hold of a preset view turns it into an orbit
+      if (!camOwn()) { CAM.zoom = null; CAM.glide = { ms: 500 }; }
+      CAM.mode = 'orbit'; camUI();
+    }
+    CAM.turn.b -= dx * 0.35; CAM.turn.p -= dy * 0.3;
   });
   const camUp = e => { camPtr.delete(e.pointerId); if (!camPtr.size) CAM.drag = null; };
   cv.addEventListener('pointerup', camUp); cv.addEventListener('pointercancel', camUp);
   // north and tilt buttons (shown in 3D)
-  $('#btn-north').addEventListener('click', () => { haptic(); CAM.easeUntil = performance.now() + 450; map.easeTo({ bearing: 0, duration: 400 }); });
-  const tilt = step => { haptic(); const p = clampN(map.getPitch() + step, 20, 80); CAM.easeUntil = performance.now() + 300; map.easeTo({ pitch: p, duration: 260 }); };
+  const camTurnTo = (to, ms) => { if (camLocked()) CAM.glide = { ms, to }; else map.easeTo({ ...to, duration: ms }); };
+  $('#btn-north').addEventListener('click', () => { haptic(); camTurnTo({ bearing: 0 }, 400); });
+  const tilt = step => { haptic(); const g = CAM.glide, p = g && g.to && g.to.pitch != null ? g.to.pitch : map.getPitch(); camTurnTo({ pitch: clampN(p + step, 20, 80) }, 260); };
   $('#btn-tiltup').addEventListener('click', () => tilt(12));
   $('#btn-tiltdn').addEventListener('click', () => tilt(-12));
   const turnNorth = () => { const n = $('#btn-north svg'); if (n) n.style.transform = `rotate(${-map.getBearing()}deg)`; };
@@ -2310,14 +2349,9 @@
     if (a === 'view3d' && d && hasPos(d)) {
       const p = me();
       const brg = p ? bearing(p.lat, p.lon, d.lat, d.lon) : map.getBearing();
-      // give the 3D scene the screen, and aim so the floating drone (not the ground under it) lands mid-screen: in a 62 deg tilt a
-      // drone at height h sits h*sin(62)/(metres per pixel) above its ground spot (it ended up at the top edge, under the header)
-      if (sheetOpen()) setSheet('peek');
+      if (sheetOpen()) setSheet('peek');   // give the 3D scene the screen
       S.view = ''; renderSheet();
-      const z = Math.max(map.getZoom(), 16), Z = droneZ(d, d.lat, d.lon, d.height);
-      CAM.easeUntil = performance.now() + 3400;   // let the tilt finish before the 3D camera takes over
-      go3d({ center: [d.lon, d.lat], zoom: z, bearing: brg, duration: 1400, padding: pad(), offset: liftOffset({ lat: d.lat, height: Z.above }, 62, z) });
-      setCam('orbit', true);
+      go3d({ center: [d.lon, d.lat], zoom: Math.max(map.getZoom(), 16), bearing: brg, duration: 1400, padding: pad() });
     }
     if (a === 'fitdrone' && d) {
       const pts = [[d.lon, d.lat]]; if (hasPilot(d)) pts.push([d.pilotLon, d.pilotLat]);
@@ -3200,8 +3234,10 @@
   // ------------------------------------------------------------------ buttons
   $('#btn-3d').addEventListener('click', () => {
     haptic();
-    if (S.mode3d) { setCam(null); map.easeTo({ pitch: 0, bearing: 0, duration: 900 }); }
-    else { CAM.easeUntil = performance.now() + 3400; go3d({ bearing: map.getBearing() || -20, zoom: Math.max(map.getZoom(), 14.5) }); setCam(camTarget() ? 'orbit' : 'free', true); }
+    if (S.mode3d) {
+      const d = camLocked() && camTarget(), over = d ? { center: [d.lon, d.lat], zoom: camOwn() && CAM.zoom || map.getZoom(), padding: pad() } : {};   // straight above it
+      setCam(null); map.easeTo({ pitch: 0, bearing: 0, duration: 900, ...over });
+    } else go3d({ bearing: map.getBearing() || -20, zoom: Math.max(map.getZoom(), 14.5) });
   });
   $('#btn-locate').addEventListener('click', () => {
     haptic();
@@ -3589,8 +3625,9 @@
     S.st = { t: R.t, demo: L.demo, usb: L.usb, me: L.me, drones: [d], aircraft: [], settings: L.settings };
     S.t = R.t;
     if (S.mapReady) renderMap();
+    if (CAM.raf) { cancelAnimationFrame(CAM.raf); camFrame(performance.now()); }   // the 3D camera moves in the same frame as the drone
     if (S.follow && !S.mode3d && !S.touching && !map.isMoving() && hasPos(d))
-      map.easeTo({ center: [d.lon, d.lat], duration: 0, padding: pad(), offset: liftOffset(d, map.getPitch(), map.getZoom()) });
+      map.easeTo({ center: [d.lon, d.lat], duration: 0, padding: pad() });
     if (sheetToo) { R.lastSheet = R.lastMap; R.sheetDirty = false; renderSheet(); } else R.sheetDirty = true;
     rpBar();
     R.ms = (R.ms || 0) * 0.9 + (performance.now() - R.lastMap) * 0.1;   // average cost of one replay frame (for debugging)

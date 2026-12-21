@@ -37,6 +37,7 @@ svg { display: block; }
 
 body { position: fixed; inset: 0; }
 #map { position: absolute; inset: 0; }
+#map .maplibregl-canvas-container, #map .maplibregl-canvas { touch-action: none; }   /* else the browser cuts short a one-finger drag while the 3D camera is locked on a drone */
 .maplibregl-canvas { outline: none; }
 .maplibregl-ctrl-top-left { top: calc(var(--safe-top) + 74px); }
 .maplibregl-ctrl-attrib.maplibregl-compact { background: rgba(10, 13, 18, .6); color: var(--muted); margin: 0 0 0 12px; }
