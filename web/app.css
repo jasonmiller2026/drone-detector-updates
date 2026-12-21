@@ -787,6 +787,18 @@ html, body { font-family: Inter, system-ui, -apple-system, Roboto, sans-serif; f
 .rp-sub { color: var(--text); opacity: .85; }
 .rp-go { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: var(--dc, #cbd5e1); background: rgba(255, 255, 255, .06); font-size: 20px; }
 .rp-go svg { width: 16px; height: 16px; }
+/* past flights: how far back, and which drone detector */
+.past-days { margin: 0 0 10px; }
+.past-days button { flex: 1; min-height: 38px; padding: 7px 4px; }
+.past-by { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 6px; }
+.past-by button { min-height: 38px; max-width: 100%; padding: 0 14px; border-radius: 999px; font-size: 13px; font-weight: 650; color: var(--text); background: rgba(255, 255, 255, .07);
+  border: 1px solid var(--line2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.past-by button.on { background: linear-gradient(170deg, var(--brand-hi), var(--brand)); border-color: transparent; color: #1c0b07; }
+[data-theme="light"] .past-by button:not(.on) { background: rgba(15,23,42,.06); }
+.off-note { display: block; width: 100%; min-height: 38px; margin: 0 0 10px; padding: 0 12px; border-radius: 14px; text-align: left; font-size: 13px; color: var(--text); background: rgba(255, 255, 255, .06); }
+.off-note span { float: right; font-weight: 700; color: var(--brand-hi); }
+[data-theme="light"] .off-note { background: rgba(15,23,42,.05); }
+[data-theme="light"] .off-note span { color: var(--brand); }
 .rp-note { color: var(--muted); font-size: 13px; line-height: 1.5; padding: 6px 4px 10px; }
 
 /* 3D (2026-11-11): the detailed drone icon floats at the drone's height, tilted with the map (the block model is gone) */
@@ -864,8 +876,14 @@ body.is-3d #controls .c3d { display: grid; }
 .back + .dd-title { margin: 0 12px; }
 .dd-gap { margin: 12px 2px; }
 #account .btn { flex: auto; padding: 0 14px; }
+.dd-live { flex: none; display: grid; place-items: center; min-height: 44px; cursor: pointer; }
+.dd-live input { position: absolute; opacity: 0; pointer-events: none; }
+.dd-live input:checked + .sw { background: linear-gradient(180deg, var(--brand-hi), var(--brand)); box-shadow: inset 0 1px 1px rgba(255,255,255,.45); }
+.dd-live input:checked + .sw::after { transform: translateX(20px); }
+.dd-live input:focus-visible + .sw { outline: 2px solid var(--brand-hi); outline-offset: 2px; }
 #detectors .set-card + .row { margin-top: 12px; }
 #detectors form { border: 0; }
+#detectors .rp-sub { white-space: normal; }
 
 /* ---------- panels that close by hand (swipeAway in app.js): the handle, title and X stay put, only the rows scroll */
 .modal-card.pull { display: flex; flex-direction: column; padding: 0; overflow: hidden; transition: transform .2s ease-out; }

@@ -67,7 +67,11 @@
     acct = { email, id: t.IdToken, refresh: t.RefreshToken || acct.refresh, until: Date.now() + t.ExpiresIn * 1000 };
     store.set(acct);
   }
-  function forget() { screens.forget(); acct = null; plan = null; drones = new Map(); since = 0; seq++; store.set(null); Object.assign(ui, { step: 'email', err: '', session: '' }); }
+  function forget() {
+    screens.forget(); if (window.RIDpast) RIDpast.forget();
+    for (const s of RIDlive.list()) RIDlive.set(s, true);   // signed out there is no list to switch one back on in
+    acct = null; plan = null; drones = new Map(); since = 0; seq++; store.set(null); Object.assign(ui, { step: 'email', err: '', session: '' });
+  }
   async function signOut() {
     const refresh = acct.refresh;
     forget(); render();
@@ -109,7 +113,7 @@
     for (const d of live.drones) {
       const was = drones.get(d.flightId), n = d.lat == null ? 0 : geoid(d.lat, d.lon);
       next.set(d.flightId, {
-        by: d.by.name, closest: d.closestM, points: was ? was.points : new Map(), n,
+        by: d.by.name, from: d.by.serial, closest: d.closestM, points: was ? was.points : new Map(), n,
         d: {
           id: d.droneId || d.mac, serial: d.droneId || undefined, mac: d.mac || undefined, uaType: d.uaType,
           firstSeen: t(d.firstHeardAt), lastSeen: t(d.lastHeardAt), count: d.records, rssi: d.rssi, demo: false, liveS: 30,
@@ -144,6 +148,7 @@
   function add(st) {
     const all = new Map(st.drones.map(d => [d.id, d])), idOfMac = new Map(st.drones.filter(d => d.mac).map(d => [d.mac.toUpperCase(), d.id]));
     for (const f of drones.values()) {
+      if (RIDlive.off(f.from)) continue;   // its live view is off (manage-11)
       const id = all.has(f.d.id) ? f.d.id : idOfMac.get((f.d.mac || '').toUpperCase()) || f.d.id;
       const d = {
         ...f.d, id, lastSeen: Math.min(f.d.lastSeen, st.t), track: [...f.points.values()].sort((a, b) => a[0] - b[0]),
@@ -153,7 +158,8 @@
     }
     return { ...st, drones: [...all.values()] };
   }
-  const screens = RIDdetectors({ ask, tell, hasPlan: () => plan !== 'no', esc, dist });   // "My drone detectors" (detectors.js)
+  const screens = RIDdetectors({ ask, tell, signedIn: () => !!acct, hasPlan: () => plan !== 'no', esc, dist });   // "My drone detectors" (detectors.js)
+  window.RIDmine = screens;   // the paired drone detector's page links to its account page (app.js)
   const phoneBack = RID.back;
   RID.back = () => screens.back() || phoneBack();
 
@@ -182,7 +188,7 @@
   card.className = 'set-card'; card.id = 'account';
   document.querySelector('#settings [data-page="account"]').append(card);
   const accountCard = document.getElementById('grp-account'), mineRow = document.getElementById('row-mine');   // on the first page of Settings
-  accountCard.classList.remove('hidden'); mineRow.classList.remove('hidden');
+  accountCard.classList.remove('hidden');   // "My drone detectors" shows once signed in, in place of the paired one's row (render)
   let toMine = false;   // signing in from the "My drone detectors" row goes on to the list
   accountCard.addEventListener('click', () => { toMine = false; });
   mineRow.addEventListener('click', () => {
@@ -203,7 +209,8 @@
     const off = ui.busy ? ' disabled' : '', err = ui.err ? `<div class="set-sub" role="alert" style="margin-top:8px;color:var(--bad,#ef4444)">${esc(ui.err)}</div>` : '';
     document.getElementById('acct-name').textContent = acct ? acct.email : 'Sign in';
     document.getElementById('acct-sub').textContent = acct ? 'Signed in' : 'See your drone detectors anywhere';
-    document.getElementById('mine-sub').textContent = acct ? 'See them from anywhere, or add one' : 'Sign in to see them from anywhere';
+    mineRow.classList.toggle('hidden', !acct); mineRow.dataset.signedIn = acct ? '1' : '';
+    document.getElementById('mine-sub').textContent = acct ? (window.RIDhh && RIDhh.summary()) || 'See them from anywhere, or add one' : 'Sign in to see them from anywhere';
     if (acct) {
       card.innerHTML = `<div class="set-key"><div class="set-name">${esc(acct.email)}</div><div class="set-sub">${
         plan === 'no' ? 'This account has no cloud plan. Everything else in the app works without one.' : 'The map also shows what your drone detectors hear, wherever they are.'

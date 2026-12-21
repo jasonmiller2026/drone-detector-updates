@@ -2256,10 +2256,12 @@
   inner.addEventListener('click', e => {
     const act = e.target.closest('[data-act]');
     if (act) { e.stopPropagation(); doAct(act.dataset.act); return; }
+    const far = e.target.closest('[data-past]'), who = e.target.closest('[data-past-by]');
+    if (far || who) { pastPick(far ? { days: +far.dataset.past } : { by: who.dataset.pastBy }); haptic(); return; }
     const row = e.target.closest('.row[data-id]');
     if (!row) return;
     const k = row.dataset.kind;
-    if (k === 'flight') { const f = RPD.byId.get(row.dataset.id); if (f) startReplay(f, { kind: 'flights', sel: 'flights' }); }
+    if (k === 'flight') { const f = RPD.byId.get(row.dataset.id); if (f && f.cloud) playCloud(f); else if (f) startReplay(f, { kind: 'flights', sel: 'flights' }); }
     else if (k === 'day') { const x = (RPD.days || []).find(y => y.day === row.dataset.id); if (x) rpLoadDay(x); }
     else select(k, row.dataset.id, true);
   });
@@ -2277,7 +2279,7 @@
       if (kind === 'ac') { const a = (S.st.aircraft || []).find(x => x.hex === id); if (a) flyTo(a.lat, a.lon, 12); }
     }
   }
-  function deselect() { if (S.rp) return stopReplay(); S.sel = null; S.kind = null; S.follow = false; S.view = ''; renderSheet(); if (S.mapReady) renderMap(); if (S.mode3d) setCam('free', true); }
+  function deselect() { if (S.rp) return stopReplay(); const back = S.kind === 'flights' && RPF.back; RPF.back = null; S.sel = null; S.kind = null; S.follow = false; S.view = ''; renderSheet(); if (S.mapReady) renderMap(); if (S.mode3d) setCam('free', true); if (back) back(); }
 
   function selDrone() { return S.kind === 'drone' && S.st ? S.st.drones.find(x => x.id === S.sel) : null; }
   function doAct(a) {
@@ -2285,6 +2287,8 @@
     haptic();
     if (a === 'back') return deselect();
     if (a === 'flights') return openFlights();
+    if (a === 'pastmore') return pastCloud();
+    if (a === 'mine' && window.RIDmine) return RIDmine.open();
     if (a === 'replay' && d) return replayDrone(d);
     if (a === 'rpplay' && S.rp) {
       const R = S.rp;
@@ -2331,6 +2335,7 @@
   // ---------- list view
   const LIST = `
     <div class="sh-head"><div class="sh-title">Drones</div><button class="sh-hist" data-act="flights">${ICON.hist}<span>Past flights</span></button><div class="sh-sub"><span class="sh-near" data-f="near"></span><span data-f="count"></span></div></div>
+    <button class="off-note hidden" data-f="offnote" data-act="mine"></button>
     <div class="empty hidden" data-f="empty"><div class="radar"></div><div><div class="empty-title">Listening for Remote ID</div>
       <div class="empty-sub" data-f="emptysub">Drones show up here the moment the receiver hears them.</div></div></div>
     <div class="row hero-card hidden" data-f="hero" data-kind="drone">
@@ -2464,6 +2469,9 @@
     drones.sort((a, b) => (isLive(b) - isLive(a)) || (b.lastSeen - a.lastSeen));
     const nLive = drones.filter(isLive).length;
     setF(inner, 'count', drones.length ? `${nLive} live${drones.length > nLive ? ` · ${drones.length - nLive} earlier` : ''}` : '');
+    const nOff = window.RIDlive ? RIDlive.list().length : 0, offNote = inner.querySelector('[data-f="offnote"]');   // manage-11
+    offNote.classList.toggle('hidden', !nOff);
+    if (nOff) setF(inner, 'offnote', `Live view is off for ${nOff === 1 ? '1 drone detector' : nOff + ' drone detectors'} <span>Change</span>`);
     const empty = inner.querySelector('[data-f="empty"]');
     empty.classList.toggle('hidden', drones.length > 0);
     const u = st.usb || {};
@@ -2602,7 +2610,7 @@
     if (d.altGeo != null) bits.push(`<b>GPS alt</b> ${ft(d.altGeo)} ft`);
     if (d.src) for (const [k, v] of Object.entries(d.src)) {
       const nm = (S.st.detectors || []).find(x => x.id === k);
-      bits.push(`<b>${esc(nm ? nm.name : { board: 'Receiver', rider: 'RIDER', phone: 'Phone' }[k] || k)}</b> ${v.rssi != null ? Math.round(v.rssi) + ' dBm, ' : ''}${ago(S.t - v.last)}, ${v.n} msgs`);
+      bits.push(`<b>${esc(nm ? nm.name : { board: 'Receiver', rider: 'RIDER', phone: 'Phone', handheld: (hhState() || {}).name || 'Drone detector' }[k] || k)}</b> ${v.rssi != null ? Math.round(v.rssi) + ' dBm, ' : ''}${ago(S.t - v.last)}, ${v.n} msgs`);
     }
     setF(inner, 'meta', bits.join(' · '));
   }
@@ -2673,7 +2681,7 @@
   // the Stubby handheld in the header's words (RidService.handheldWord says the same in the notification)
   function handheldWord(h, t) {
     if (!h) return null;
-    if (h.state === 'approved') return t - (h.lastDrone || 0) < 15 ? 'Drone detector live' : 'Drone detector listening';
+    if (h.state === 'approved') return window.RIDlive && RIDlive.off(h.serial) ? 'Drone detector hidden' : t - (h.lastDrone || 0) < 15 ? 'Drone detector live' : 'Drone detector listening';
     return { lost: 'Looking for the drone detector…', connecting: 'Connecting to the drone detector…', pairing: 'Pairing with the drone detector…',
       'no-permission': A && A.platform === 'ios' ? 'Drone detector: allow Bluetooth' : 'Drone detector: allow Nearby devices', 'bluetooth-off': 'Drone detector: turn on Bluetooth', 'location-off': 'Drone detector: turn on Location',
       'old-app': 'Drone detector: update the app', 'no-bluetooth': 'No Bluetooth' }[h.state] || null;
@@ -2748,11 +2756,11 @@
 
   // ------------------------------------------------------------------ settings
   const modal = $('#settings');
-  $('#btn-settings').addEventListener('click', () => { syncSettings(); modal.classList.remove('hidden'); openSet('main'); setBody.scrollTop = 0; haptic(); });
+  $('#btn-settings').addEventListener('click', () => { syncSettings(); modal.classList.remove('hidden'); hhBack = null; openSet('main'); setBody.scrollTop = 0; haptic(); });
   // ---------- Settings is a few titled cards; a row opens its own page in the same panel (spec see-26). Back goes to the cards,
   // where the user left them; the X or a swipe down closes the panel from any page.
   const setBody = modal.querySelector('.modal-body');
-  let setPage = 'main', mainTop = 0;
+  let setPage = 'main', mainTop = 0, hhBack = null;   // hhBack: the drone detector page was opened from "My drone detectors"
   function openSet(page) {
     if (setPage === 'main') mainTop = setBody.scrollTop;
     if (document.activeElement && setBody.contains(document.activeElement)) document.activeElement.blur();   // puts the keyboard away
@@ -2765,14 +2773,15 @@
     setPage = page;
     setBody.scrollTop = page === 'main' ? mainTop : 0;
   }
-  $('#set-back').addEventListener('click', () => { openSet('main'); haptic(); });
+  function setBack() { const b = setPage === 'hh' && hhBack; hhBack = null; openSet('main'); if (b) b(); }
+  $('#set-back').addEventListener('click', () => { setBack(); haptic(); });
   setBody.addEventListener('click', e => {
     const r = e.target.closest('[data-go]'); if (!r) return;
-    openSet(r.dataset.go); haptic();
-    // That row starts looking for one at once, unless there is a note to read first
-    const h = r.dataset.go === 'hh' && hhState();
-    if (h && A && !h.saved && !h.note && !h.picking && !['approved', 'picking', 'pairing', 'connecting'].includes(h.state)) A.handheldPick(true);
+    hhBack = null; openSet(r.dataset.go); haptic();
+    if (r.dataset.go === 'hh') hhLook();
   });
+  // Opening the drone detector page starts looking for one at once, unless there is a note to read first
+  function hhLook() { const h = hhState(); if (h && A && !h.saved && !h.note && !h.picking && !['approved', 'picking', 'pairing', 'connecting'].includes(h.state)) A.handheldPick(true); }
   modal.addEventListener('click', e => { if (e.target === modal || e.target.closest('[data-close]')) modal.classList.add('hidden'); });
 
   // ---------- closing a panel by hand: Settings, map imagery, drone detector Wi-Fi, problem report (spec see-25)
@@ -2934,12 +2943,27 @@
   // and taps it. Paired: its state, battery, receivers, a few of its settings, Find it and Forget.
   const hhCard = $('#hh-card');
   let hhSig = '', hhHold = 0;   // re-draw only when something shown changes, and not while a slider is held
-  const addWords = () => $('#row-mine').classList.contains('hidden') ? 'Add a drone detector' : 'Pair with this phone';   // with accounts on, "add" is for the account's list
+  const addWords = () => $('#row-mine').classList.contains('hidden') ? 'Add a drone detector' : 'Pair with this phone';   // signed in, "add" is for the account's list
   function hhState() { const st = S.liveSt || S.st || {}; return st.handheld || null; }
   const HH_SET = [['led_pct', 'Light brightness', 'Dim', 'Bright'], ['buzzer_pct', 'Buzzer loudness', 'Quiet', 'Loud']];
+  const signedIn = () => $('#row-mine').dataset.signedIn === '1';   // cloud.js sets it
+  let hhFiles = false, hhTaps = 0, hhTapAt = 0;   // five taps on "Software" show "Install an update file" (hupdate-10)
+  // "My drone detectors" (detectors.js) lists the one paired with this phone first and opens this page for it (manage-4)
+  window.RIDhh = {
+    has: () => !!hhState(),
+    line() {
+      const h = hhState(); if (!h || !(h.saved || h.state === 'approved')) return null;
+      const bat = (h.hb || {}).bat || {};
+      return { name: h.name || 'Drone detector', serial: h.serial || '',
+        sub: h.state === 'approved' ? 'Connected to this phone' + (bat.pct != null ? ` · battery ${bat.pct}%` : '') : 'Paired with this phone · not connected' };
+    },
+    summary() { const l = window.RIDhh.line(); return l ? `${l.name} · ${l.sub}` : ''; },
+    open(back) { modal.classList.remove('hidden'); openSet('hh'); hhBack = back || null; renderHandheld(true); hhLook(); },
+  };
   function renderHandheld(force) {
     const h = hhState(), t = (S.liveSt || S.st || {}).t || 0;
-    $('#row-hh').classList.toggle('hidden', !h);
+    $('#row-hh').classList.toggle('hidden', !h || signedIn());
+    if (signedIn()) $('#mine-sub').textContent = window.RIDhh.summary() || 'See them from anywhere, or add one';
     if (!h) { if (setPage === 'hh') openSet('main'); return; }
     const hb = h.hb || {}, bat = hb.bat || {}, paired = h.saved || h.state === 'approved';
     $('#hh-name').textContent = paired ? h.name || 'Drone detector' : addWords();
@@ -2951,7 +2975,7 @@
       ? String(ack.msg || ack.err).replace(/^(\w+):/, (m, k) => (HH_NAMES[k] || k) + ' must be') : '';   // cloud-9: "the app says so"
     const found = h.found || [];
     const sig = JSON.stringify([addWords(), h.state, h.saved, h.name, h.note, h.picking, h.pairingOpen, found.map(f => [f.addr, f.name, f.window, Math.round(f.rssi / 6)]),
-      h.serial, h.fw && h.fw.s3, bat.pct, bat.charging, rx.wifi && rx.wifi.health, rx.bt && rx.bt.health, set, refused, t - (h.lastDrone || 0) < 15, h.update]);
+      h.serial, h.fw && h.fw.s3, bat.pct, bat.charging, rx.wifi && rx.wifi.health, rx.bt && rx.bt.health, set, refused, t - (h.lastDrone || 0) < 15, h.update, hhFiles, signedIn() && !!window.RIDmine && RIDmine.has(h.serial)]);
     if (!force && sig === hhSig) return;
     hhSig = sig;
     let html = '';
@@ -2975,7 +2999,7 @@
           return x.health === 'fault' || x.health === 'down' ? `<span class="hh-bad">${n} receiver not running${x.faults && x.faults.length ? ' (' + esc(x.faults.join(', ')) + ')' : ''}</span>` : `${n} receiver ${x.health === 'ok' ? 'OK' : x.health === 'unknown' ? 'not reported yet' : esc(x.health)}`; }).filter(Boolean);
         if (rxw.length) parts.push(rxw.join(' · '));
       }
-      if (h.serial) parts.push(`Serial ${esc(h.serial)}${h.fw && h.fw.s3 ? ' · software ' + esc(h.fw.s3) : ''}`);
+      if (h.serial) parts.push(`Serial ${esc(h.serial)}`);
       html += `<div class="hh-top"><div class="set-name">${esc(h.name || 'Drone detector')}</div><div class="hh-ok">${esc(word)}${parts.length ? '<br>' + parts.join('<br>') : ''}</div>`;
       if (h.note) html += `<div class="hh-note">${esc(h.note)}</div>`;
       html += `</div>`;
@@ -2986,19 +3010,23 @@
         if (refused) html += `<div class="hh-note">The drone detector didn't take that change: ${esc(refused)}. It kept its old setting.</div>`;
       }
       if (h.state === 'approved') html += `<div class="set-buttons"><button class="btn" data-hh="wifi">Wi-Fi</button><button class="btn" data-hh="beep">Find it (beep)</button></div>`;
-      // update from the phone (hupdate-1): an update file the user picks, as there is no update server yet
+      // hupdate-10: "Software" shows the version and an update's progress. Updates are meant to come over the air (open-46);
+      // until then a test update file can be sent from here, after five taps on "Software".
       const u = h.update || { state: 'none' }, ui = u.info || {};
       if (h.state === 'approved' || u.state !== 'none') {
         const what = ui.part ? `${esc(ui.part)} software ${esc(ui.version)} · ${(ui.size / 1048576).toFixed(1)} MB` : '';
         const line = { ready: `Ready to install: ${what}`, starting: 'Starting the update…', sending: `Sending the update: ${u.pct}%`,
           waiting: `Waiting for the drone detector to come back (${u.pct}% sent; it carries on where it stopped)`, verifying: 'The drone detector is checking the update…',
           waiting_idle: 'The update installs once no drone has been heard for 60 s.', installing: 'Installing: the drone detector restarts in a moment.',
-          done: `Update finished. The drone detector runs software ${esc(h.fw && h.fw.s3 || '?')}.` }[u.state];
-        html += `<div class="hh-set"><div class="set-name">Update the drone detector</div>${line ? `<div class="hh-ok">${line}</div>` : ''}${u.state === 'failed' ? `<div class="hh-note">${esc(u.error || 'The update failed.')}</div>` : ''}` +
-          `<div class="set-buttons" style="margin:10px 0 2px">${u.state === 'ready' ? '<button class="btn" data-hh="upd-cancel">Cancel</button><button class="btn primary" data-hh="upd-go">Install</button>'
-            : ['starting', 'sending', 'waiting'].includes(u.state) ? '<button class="btn" data-hh="upd-cancel">Stop the update</button>'
-            : ['verifying', 'waiting_idle', 'installing'].includes(u.state) ? '' : '<button class="btn" data-hh="upd-pick">Install an update file</button>'}</div></div>`;
+          done: `Update finished. The drone detector runs software ${esc(h.fw && h.fw.s3 || '?')}.` }[u.state] || (h.fw && h.fw.s3 ? `Version ${esc(h.fw.s3)}` : '');
+        const btns = u.state === 'ready' ? '<button class="btn" data-hh="upd-cancel">Cancel</button><button class="btn primary" data-hh="upd-go">Install</button>'
+          : ['starting', 'sending', 'waiting'].includes(u.state) ? '<button class="btn" data-hh="upd-cancel">Stop the update</button>'
+          : ['verifying', 'waiting_idle', 'installing'].includes(u.state) || !hhFiles ? '' : '<button class="btn" data-hh="upd-pick">Install an update file</button>';
+        html += `<div class="hh-set"><div class="set-name" data-hh="sw">Software</div>${line ? `<div class="hh-ok">${line}</div>` : ''}${u.state === 'failed' ? `<div class="hh-note">${esc(u.error || 'The update failed.')}</div>` : ''}` +
+          (btns ? `<div class="set-buttons" style="margin:10px 0 2px">${btns}</div>` : '') + '</div>';
       }
+      if (signedIn() && window.RIDmine && RIDmine.has(h.serial))
+        html += `<button class="set go" data-hh="acct"><div><div class="set-name">In your account</div><div class="set-sub">What it heard with no phone near it, its name, removing it</div></div><svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`;
       html += `<div class="set-buttons"><button class="btn" data-hh="forget">Forget this drone detector</button></div>`;
     }
     hhCard.innerHTML = html;
@@ -3006,8 +3034,11 @@
   const bars = r => r > -60 ? 'Strong signal' : r > -75 ? 'Good signal' : 'Weak signal';
   hhCard.addEventListener('click', e => {
     const p = e.target.closest('[data-hh-pick]'); if (p && A) { A.handheldConnect(p.dataset.hhPick); haptic(); return; }
-    const b = e.target.closest('[data-hh]'); if (!b || !A) return;
+    const b = e.target.closest('[data-hh]'); if (!b) return;
     const a = b.dataset.hh;
+    if (a === 'sw') { const n = Date.now(); hhTaps = n - hhTapAt < 1500 ? hhTaps + 1 : 1; hhTapAt = n; if (hhTaps >= 5 && !hhFiles) { hhFiles = true; renderHandheld(true); } return; }
+    if (a === 'acct') { const h = hhState(); if (h && window.RIDmine) { RIDmine.openOne(h.serial); haptic(); } return; }
+    if (!A) return;
     if (a === 'add') A.handheldPick(true);
     else if (a === 'stop') A.handheldPick(false);
     else if (a === 'beep') A.handheldCmd(JSON.stringify({ cmd: 'beep', ms: 1000 }));
@@ -3208,8 +3239,9 @@
         const h0 = num(u.Height_AGL), up = h0 != null && h0 > -1000 && h0 >= 1.5;
         let s = open.get(id);
         // a new flight after 90 s of silence, unless it was in the air on both sides of the gap (signal lost mid-flight, up to 20 min)
-        if (!s || (t - s.last > RP_GAP && !(s.up && up && t - s.last < 1200))) { s = { id, pts: [], pil: [], last: t, meta: {} }; open.set(id, s); sessions.push(s); }
+        if (!s || (t - s.last > RP_GAP && !(s.up && up && t - s.last < 1200))) { s = { id, pts: [], pil: [], first: t, last: t, meta: {}, by: new Set() }; open.set(id, s); sessions.push(s); }
         s.last = t; s.up = up;
+        const by = o.by || str(u, 'src'); if (by) s.by.add(by);        // a drone detector's serial, "usb", "rider" or "phone" (replay-15)
         for (const k of ['serial', 'model', 'MAC']) { const v = str(u, k); if (v) s.meta[k] = v; }
         const fq = num(u.freq); if (fq != null) s.meta.freq = fq;
         const pl = ll(num(u.pilot_lat), num(u.pilot_lon));
@@ -3257,11 +3289,12 @@
     }
     const pil = s.pil.filter(q => q[0] <= t1);
     return { id: s.id + '@' + Math.round(t0), droneId: s.id, serial: s.meta.serial, model: s.meta.model, mac: s.meta.MAC, freq: s.meta.freq,
+      by: [...(s.by || [])], s0: s.first == null ? t0 : s.first, s1: s.last == null ? t1 : s.last,   // s0, s1: first and last heard, on the ground too
       t0, t1, pts: P, pil: pil.length ? pil : s.pil.slice(0, 1), maxH, distM, top };
   }
 
   // ---------- the list of saved flights
-  const RPD = { days: null, err: '', byId: new Map() };
+  const RPD = { days: null, err: '', byId: new Map(), cloud: new Map(), opening: '', rev: 0, items: null };
   const rpClock = t => new Date(t * 1000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit' });
   const rpDur = s => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
   const rpMin = s => s < 90 ? Math.round(s) + ' s' : s < 5400 ? Math.round(s / 60) + ' min' : (s / 3600).toFixed(1) + ' h';
@@ -3296,52 +3329,172 @@
       x.flights = parseFlights(await r.text()).sort((a, b) => b.t0 - a.t0);
       for (const f of x.flights) { f.day = x.day; RPD.byId.set(f.id, f); }
     } catch (e) { x.flights = []; x.err = true; log('REPLAY', 'could not read ' + x.day + ': ' + e.message); }
-    x.loading = false; rpList();
+    x.loading = false; pastDirty();
     return x.flights;
   }
-  async function openFlights() {
+  // Which flights show: how far back, and which drone detector heard them (replay-14, replay-15). Signed in, the list also has
+  // the flights the account's drone detectors sent to the cloud (detectors.js, window.RIDmine).
+  const PAST_DAYS = [[7, '7 days'], [30, '30 days'], [90, '90 days'], [0, 'All']], CLOUD_PAGES = 5;
+  const RPF = { days: 7, by: '', back: null };
+  if (PAST_DAYS.some(([n]) => n === store.get('pastDays'))) RPF.days = store.get('pastDays');
+  const dayOf = t => { const d = new Date(t * 1000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const daysBack = n => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - n); return d.getTime() / 1000; };   // midnight, n days ago
+  const pastFrom = () => RPF.days ? daysBack(RPF.days) : 0;
+  const inPast = day => day === 'demo' ? !RPF.by : !RPF.days || day >= dayOf(pastFrom());
+  const cloudOn = () => !!window.RIDmine && RIDmine.ready();
+  const mineList = () => cloudOn() ? RIDmine.list() : [];
+
+  // Names of the drone detectors paired with this phone, kept so their saved flights keep a name after "Forget"
+  let hhNames = store.get('hhNames') || {};
+  function noteName(h) { if (h && h.serial && h.name && hhNames[h.serial] !== h.name) { hhNames = { ...hhNames, [h.serial]: h.name }; store.set('hhNames', hhNames); pastDirty(); } }
+  function heardName(k) {
+    const d = mineList().find(x => x.serial === k); if (d) return d.name;
+    for (const c of RPD.cloud.values()) { const f = c.flights.find(x => x.by[0] === k); if (f) return f.name; }
+    return hhNames[k] || { usb: 'USB receiver', board: 'USB receiver', rider: 'RIDER', phone: 'This phone' }[k] || k;
+  }
+  function pastSources() {   // key -> name: the paired one, the account's, then whatever else heard a saved flight
+    const keys = new Set(), l = window.RIDhh.line();
+    if (l && l.serial) keys.add(l.serial);
+    for (const d of mineList()) keys.add(d.serial);
+    for (const x of RPD.days || []) for (const f of x.flights || []) for (const k of f.by) keys.add(k);
+    for (const c of RPD.cloud.values()) for (const f of c.flights) keys.add(f.by[0]);
+    return [...keys].map(k => [k, heardName(k)]);
+  }
+
+  function pastDirty() { RPD.rev++; rpList(); }
+  /** The flights to list. One heard by the phone and by drone detectors in the cloud, or by several of them, shows once: the
+   *  longest version of it, the phone's own if that is within 2 min as long. */
+  function pastItems() {
+    if (RPD.items && RPD.items.rev === RPD.rev) return RPD.items.list;
+    const from = pastFrom(), by = RPF.by, all = [];
+    for (const x of RPD.days || []) if (x.day !== 'demo' && inPast(x.day)) for (const f of x.flights || []) if (!by || f.by.includes(by)) all.push(f);
+    for (const f of (RPD.cloud.get(by) || { flights: [] }).flights) if (f.t1 >= from) all.push(f);
+    const len = f => f.s1 - f.s0 + (f.cloud ? 0 : 120), mac = f => (f.mac || '').toUpperCase();
+    const same = (a, b) => (a.droneId && a.droneId === b.droneId) || (mac(a) && mac(a) === mac(b));
+    const list = [];
+    for (const f of all.sort((a, b) => len(b) - len(a))) {
+      const on = f.cloud || list.some(k => k.cloud) ? list.filter(k => (k.cloud || f.cloud) && same(k, f) && Math.min(k.s1, f.s1) - Math.max(k.s0, f.s0) >= (f.s1 - f.s0) / 2) : [];
+      for (const k of on) for (const b of f.by) k.heard.add(b);
+      if (!on.length) { f.heard = new Set(f.by); list.push(f); }
+    }
+    RPD.items = { rev: RPD.rev, list };
+    return list;
+  }
+
+  async function openFlights({ by = '', back = null } = {}) {
     if (S.rp) stopReplay(true);
     S.kind = 'flights'; S.sel = 'flights'; S.view = '';
+    Object.assign(RPF, { by, back }); RPD.cloud = new Map();
     if (curY() > stops().half + 1) setSheet('half');   // closed or less than half open: open to half
     inner.scrollTop = 0;
     renderSheet();
+    if (cloudOn()) RIDmine.load().then(pastDirty);
+    pastCloud();
     await rpIndex();
-    rpList();
-    const auto = RPD.days.filter(x => x.day !== 'demo').slice(0, 2).concat(RPD.days.filter(x => x.day === 'demo'));
-    for (const x of auto) await rpLoadDay(x);   // the newest two days (and the demo) right away; older days on a tap
+    pastDirty();
+    await pastRead();
   }
+  async function pastRead() {   // the last 7 days, and the newest two there are, right away; older days on a tap
+    const near = dayOf(daysBack(7));
+    const days = (RPD.days || []).filter(x => inPast(x.day) && x.day !== 'demo');
+    for (const x of days.filter((y, i) => i < 2 || y.day >= near).concat((RPD.days || []).filter(y => y.day === 'demo'))) await rpLoadDay(x);
+  }
+  function pastPick(to) {
+    Object.assign(RPF, to);
+    if (to.days != null) store.set('pastDays', to.days);
+    pastDirty(); pastCloud(); pastRead();
+  }
+  /** What the account's drone detectors sent to the cloud, newest first, back to where the list starts. */
+  async function pastCloud() {
+    const by = RPF.by;
+    if (!cloudOn() || by && mineList().length && !mineList().some(d => d.serial === by)) return;   // e.g. the USB receiver: it sends nothing to the cloud
+    const c = RPD.cloud.get(by) || { flights: [], lost: [], next: 0, busy: false, err: '' };
+    if (c.busy) return;
+    RPD.cloud.set(by, c); c.busy = true; c.err = ''; pastDirty();
+    try {
+      for (let n = 0; n < CLOUD_PAGES && c.next !== null && (!c.next || c.next / 1000 >= pastFrom()); n++) {
+        const p = await RIDmine.flights(by, c.next);
+        if (RPD.cloud.get(by) !== c) return;   // signed out, or opened again
+        for (const f of p.flights) {
+          const x = { cloud: true, id: 'cloud:' + f.flightId, flightId: f.flightId, droneId: f.droneId || f.mac, serial: f.droneId || undefined, mac: f.mac, by: [f.by.serial], name: f.by.name,
+            t0: f.from / 1000, t1: f.to / 1000, s0: f.from / 1000, s1: f.to / 1000, maxH: f.maxHeight, closest: f.closestM, records: f.records };
+          x.day = dayOf(x.t0); c.flights.push(x); RPD.byId.set(x.id, x);
+        }
+        c.lost.push(...p.lost); c.next = p.next;
+        pastDirty();
+      }
+    } catch (e) { c.err = e.type ? 'Your drone detectors’ flights didn’t load. Try again later.' : 'No connection, so only flights saved on this phone show.'; }
+    c.busy = false; pastDirty();
+  }
+  async function playCloud(f) {
+    if (RPD.opening) return;
+    RPD.opening = f.id; pastDirty();
+    let r = null, say = 'That drone never sent its position, so there is nothing to replay.';
+    try { r = await RIDmine.track(f); } catch (e) { say = e.type ? 'That flight didn’t open. Try again later.' : 'No connection. This flight needs data.'; }
+    RPD.opening = '';
+    if (S.kind !== 'flights') return;   // left the list meanwhile
+    if (r) startReplay(r, { kind: 'flights', sel: 'flights' }); else { toast(say, 3500); pastDirty(); }
+  }
+
   function flightsHtml() {
     return `
     <div class="det-head"><button class="back" data-act="back" aria-label="Back">${ICON.back}</button>
       <div class="det-title"><div class="t1">Past flights</div><div class="t2">Tap a flight to replay it</div></div></div>
+    <div data-f="ffil"></div>
     <div data-f="flist"></div>
     <div class="meta" style="margin-top:14px">${A ? 'Every drone the receiver hears is saved on this phone, so its flight can be replayed after it ends. ' +
       'A flight ends at a landing or after 90 s with no signal.' : 'This web page has no receiver, so only the demo flights can be replayed here.'}</div>`;
   }
+  const andList = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
   function rpRow(f) {
-    const c = CMAP[f.droneId];
+    const c = CMAP[f.droneId], heard = [...(f.heard || f.by)].map(heardName);
+    const facts = f.cloud ? [f.closest == null ? '' : `Closest ${fmtDist(f.closest)}`, f.maxH == null ? '' : `${f.closest == null ? 'Up' : 'up'} to ${ft(f.maxH)} ft`].filter(Boolean).join(' · ') || `${f.records} messages`
+      : `Up to ${ft(f.maxH)} ft · ${fmtDist(f.distM)} flown${f.top ? ` · ${mph(f.top)} mph top` : ''}`;
     return `<div class="row rp-row" data-kind="flight" data-id="${esc(f.id)}" style="--dc:${PAL[c == null ? 0 : c]}">
       <div class="r-icon">${iconSvg(famOf(f))}</div>
       <div class="r-main"><div class="r-title"><span>${esc(modelOf(f))}</span></div>
         <div class="rp-sub">${clock(f.t0)} – ${clock(f.t1)} · ${rpMin(f.t1 - f.t0)}</div>
-        <div class="rp-sub2">Up to ${ft(f.maxH)} ft · ${fmtDist(f.distM)} flown${f.top ? ` · ${mph(f.top)} mph top` : ''}</div></div>
+        <div class="rp-sub2">${RPD.opening === f.id ? 'Opening…' : facts}</div>
+        ${heard.length ? `<div class="rp-sub2">Heard by ${esc(andList(heard))}</div>` : ''}</div>
       <span class="rp-go">${ICON.play}</span></div>`;
+  }
+  function pastFilters() {
+    if (!A && !cloudOn()) return '';   // the web page: only the demo flights
+    const who = pastSources();
+    return `<div class="seg past-days" role="radiogroup" aria-label="How far back">${PAST_DAYS.map(([n, w]) => `<button data-past="${n}" role="radio" aria-checked="${n === RPF.days}"${n === RPF.days ? ' class="on"' : ''}>${w}</button>`).join('')}</div>` +
+      (who.length < 2 && !RPF.by ? '' : `<div class="past-by" role="radiogroup" aria-label="Heard by">${[['', 'All']].concat(who).map(([k, w]) => `<button data-past-by="${esc(k)}" role="radio" aria-checked="${k === RPF.by}"${k === RPF.by ? ' class="on"' : ''}>${esc(w)}</button>`).join('')}</div>`);
   }
   function rpList() {
     if (S.view !== 'flights') return;
-    const box = inner.querySelector('[data-f="flist"]'); if (!box) return;
-    let h = RPD.err ? `<div class="rp-note">${esc(RPD.err)}</div>` : '';
-    if (!RPD.days) h += '<div class="rp-note">Looking for saved flights…</div>';
-    else if (!RPD.days.length) h += '<div class="rp-note">No saved flights yet. Flights show up here once the receiver has heard a drone.</div>';
-    else for (const x of RPD.days) {
-      h += `<div class="sh-section">${esc(dayLabel(x.day))}</div>`;
-      if (x.loading) h += `<div class="rp-note">Reading ${x.size ? (x.size / 1e6).toFixed(1) + ' MB of ' : ''}saved signals…</div>`;
-      else if (!x.flights) h += `<div class="row rp-day" data-kind="day" data-id="${esc(x.day)}"><div class="r-main"><div class="r-title">Look for flights</div>
-        <div class="rp-sub">${(x.size / 1e6).toFixed(1)} MB of saved signals · tap to read</div></div><span class="rp-go">›</span></div>`;
-      else if (!x.flights.length) h += `<div class="rp-note">${x.err ? 'Could not read this day.' : 'No flights this day (drones were heard only on the ground).'}</div>`;
-      else for (const f of x.flights) h += rpRow(f);
+    const box = inner.querySelector('[data-f="flist"]'), fil = inner.querySelector('[data-f="ffil"]'); if (!box) return;
+    const put = (el, h) => { if (el.drawn !== h) { el.innerHTML = h; el.drawn = h; } };
+    put(fil, pastFilters());
+    const c = RPD.cloud.get(RPF.by), from = pastFrom(), rows = new Map(), add = (day, t, html) => { if (!rows.has(day)) rows.set(day, []); rows.get(day).push([t, html]); };
+    let h = [RPD.err, c && c.err].filter(Boolean).map(x => `<div class="rp-note">${esc(x)}</div>`).join('');
+    if (!RPD.days) return put(box, h + '<div class="rp-note">Looking for saved flights…</div>');
+    for (const f of pastItems()) add(f.day, f.t0, rpRow(f));
+    for (const l of (c || { lost: [] }).lost) if (l.at / 1000 >= from) add(dayOf(l.at / 1000), l.at / 1000, `<div class="rp-note">Some flights heard by ${esc(l.by.name)} were lost here: its storage was full.</div>`);
+    for (const x of RPD.days) {
+      if (!inPast(x.day)) continue;
+      if (x.day === 'demo') for (const f of x.flights || []) add('demo', f.t0, rpRow(f));
+      const note = t => add(x.day, -1, t);   // after that day's flights
+      if (x.loading) note(`<div class="rp-note">Reading ${x.size ? (x.size / 1e6).toFixed(1) + ' MB of ' : ''}saved signals…</div>`);
+      else if (!x.flights) note(`<div class="row rp-day" data-kind="day" data-id="${esc(x.day)}"><div class="r-main"><div class="r-title">Look for flights</div>
+        <div class="rp-sub">${(x.size / 1e6).toFixed(1)} MB of saved signals · tap to read</div></div><span class="rp-go">›</span></div>`);
+      else if (x.err) note('<div class="rp-note">Could not read this day.</div>');
+      else if (!x.flights.length && !RPF.by && !rows.has(x.day)) note('<div class="rp-note">No flights this day (drones were heard only on the ground).</div>');
     }
-    if (box.innerHTML !== h) box.innerHTML = h;
+    const order = [...rows.keys()].sort((a, b) => a === 'demo' ? 1 : b === 'demo' ? -1 : a < b ? 1 : -1);
+    for (const day of order) h += `<div class="sh-section">${esc(dayLabel(day))}</div>` + rows.get(day).sort((a, b) => b[0] - a[0]).map(r => r[1]).join('');
+    const busy = c && c.busy;
+    if (busy) h += '<div class="rp-note">Looking for flights in your account…</div>';
+    else if (!order.some(d => d !== 'demo') && (A || cloudOn())) {
+      const none = !RPD.days.some(x => x.day !== 'demo') && !(c && c.flights.length) && !RPF.by && (!RPF.days || !(c && c.next));
+      h += `<div class="rp-note">${none ? 'No saved flights yet. Flights show up here once the receiver has heard a drone.'
+        : `No flights${RPF.by ? ` heard by ${esc(heardName(RPF.by))}` : ''}${RPF.days ? ` in the last ${RPF.days} days. Pick a longer time above to look further back.` : ' yet.'}`}</div>`;
+    }
+    if (!busy && c && (c.err || c.next && c.next / 1000 >= from)) h += `<div class="set-buttons"><button class="btn" data-act="pastmore">${c.err ? 'Try again' : 'Show older flights'}</button></div>`;
+    put(box, h);
   }
 
   // ---------- the player
@@ -3497,7 +3650,9 @@
   inner.addEventListener('change', endScrub);
   inner.addEventListener('pointerup', endScrub, true);
   inner.addEventListener('touchend', endScrub, true);
-  // detectors.js replays flights from the cloud with these; parse, stop and state are for debugging over USB
+  // detectors.js opens the list for one drone detector; cloud.js empties it on signing out
+  window.RIDpast = { open: openFlights, forget() { RPD.cloud = new Map(); RPF.by = ''; RPF.back = null; pastDirty(); } };
+  // detectors.js makes flights from the cloud with these; parse, stop and state are for debugging over USB
   window.RIDrp = { parse: parseFlights, start: (f, from) => startReplay(f, from), stop: () => stopReplay(), state: () => S.rp, flight: mkFlight, model: modelOf, icon: d => iconSvg(famOf(d)) };
 
   // ------------------------------------------------------------------ entry points from Android
@@ -3510,6 +3665,7 @@
         renderStatus(); if (!modal.classList.contains('hidden')) renderHandheld(); return;
       }
       S.st = st; S.t = st.t;
+      noteName(st.handheld);
       assignColors(st.drones);
       if (st.settings) {
         const lab = S.settings.labels;
@@ -3544,7 +3700,7 @@
     },
     select(id) { if (S.rp) stopReplay(true); select('drone', id, true); },
     back() {
-      if (!modal.classList.contains('hidden')) { if (setPage !== 'main') openSet('main'); else modal.classList.add('hidden'); return true; }
+      if (!modal.classList.contains('hidden')) { if (setPage !== 'main') setBack(); else modal.classList.add('hidden'); return true; }
       if (!imgModal.classList.contains('hidden')) { imgModal.classList.add('hidden'); return true; }
       if (!repModal.classList.contains('hidden')) { repModal.classList.add('hidden'); return true; }
       if (S.sel) { deselect(); return true; }

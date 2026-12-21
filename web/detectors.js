@@ -1,7 +1,26 @@
 /* Drone Detector - "My drone detectors": the ones in the signed-in account, seen and changed from anywhere
    (spec manage-my-handhelds.md, manage-2 to manage-8). cloud.js makes it and opens it; on its own this file does nothing. */
 'use strict';
-window.RIDdetectors = function ({ ask, tell, hasPlan, esc, dist }) {
+/** The drone detectors whose live view is switched off on this phone, by serial number (manage-11). cloud.js leaves out what
+ *  they send to the cloud; the phone app leaves out what the paired one sends over Bluetooth, but still saves it. */
+window.RIDlive = (function () {
+  const KEY = 'rid.liveOff', A = window.Android;
+  let off = new Set();
+  try { off = new Set(JSON.parse(localStorage.getItem(KEY)) || []); } catch (e) { }
+  const tell = () => { if (A && A.setLiveOff) A.setLiveOff(JSON.stringify([...off])); };
+  tell();   // the phone app follows this list, also after the page's storage was cleared
+  return {
+    /** An older phone app can't switch off the paired one. */
+    paired: !A || !!A.setLiveOff,
+    off: serial => off.has(serial), list: () => [...off],
+    set(serial, on) {
+      if (on) off.delete(serial); else off.add(serial);
+      try { if (off.size) localStorage.setItem(KEY, JSON.stringify([...off])); else localStorage.removeItem(KEY); } catch (e) { }
+      tell();
+    },
+  };
+})();
+window.RIDdetectors = function ({ ask, tell, signedIn, hasPlan, esc, dist }) {
   const LIST_MS = 60000, WAIT_MS = 3000, BEEP_TRIES = 16;
   const SETTINGS = { led_pct: ['Light brightness', 'Dim', 'Bright'], buzzer_pct: ['Buzzer loudness', 'Quiet', 'Loud'], beep_new: ['Beep on a new drone'] };
   const NO_PLAN = 'This account has no cloud plan. Without one a drone detector sends nothing to the cloud, so it can’t be seen or changed from here.';
@@ -12,7 +31,7 @@ window.RIDdetectors = function ({ ask, tell, hasPlan, esc, dist }) {
   root.append(card);
   document.body.append(root);
 
-  const fresh = () => ({ view: 'list', serial: '', all: null, at: 0, note: '', busy: '', form: {}, settings: null, asked: new Set(), beep: '', past: null });
+  const fresh = () => ({ view: 'list', serial: '', all: null, at: 0, note: '', busy: '', form: {}, settings: null, asked: new Set(), beep: '' });
   let ui = fresh(), shown = false, hold = 0, turn = 0, asking = 0, drawn = '';
   const one = () => (ui.all || []).find(h => h.serial === ui.serial);
 
@@ -23,10 +42,6 @@ window.RIDdetectors = function ({ ask, tell, hasPlan, esc, dist }) {
   function ago(ms) {
     const m = Math.round((Date.now() - ms) / 60000);
     return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
-  }
-  function day(ms) {
-    const d = new Date(ms), md = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-    return sameDay(ms, Date.now()) ? 'Today · ' + md : sameDay(ms, Date.now() - 864e5) ? 'Yesterday · ' + md : d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
   }
   const battery = h => h.battery && h.battery.pct != null ? `Battery ${h.battery.pct}%${h.battery.charging ? ', charging' : ''}` : '';
   const seen = h => !h.checkedInAt ? 'Hasn’t connected to the cloud yet' : h.silent ? `Not heard from since ${when(h.checkedInAt)}` : `Checked in ${ago(h.checkedInAt)}`;
@@ -44,17 +59,31 @@ window.RIDdetectors = function ({ ask, tell, hasPlan, esc, dist }) {
   // ------------------------------------------------------------------ what it draws
   const bad = t => t ? `<div class="hh-note" role="alert">${esc(t)}</div>` : '';
   const btn = (act, text, more = '') => `<button class="btn${more.includes('primary') ? ' primary' : ''}" data-dd="${act}"${more.includes('off') ? ' disabled' : ''}>${text}</button>`;
-  const title = () => ({ list: 'My drone detectors', add: 'Add a drone detector', one: (one() || {}).name || '', past: 'Heard by ' + ((one() || {}).name || '') })[ui.view];
+  const title = () => ({ list: 'My drone detectors', add: 'Add a drone detector', one: (one() || {}).name || '' })[ui.view];
 
+  // manage-4: the one paired with this phone comes first and opens its Bluetooth page (app.js, window.RIDhh); it isn't
+  // listed twice, and its page links back to its account page. With none paired, the first row pairs one.
+  const phone = () => window.RIDhh && window.RIDhh.has() ? window.RIDhh.line() || {} : null;
+  /** Its live view, on or off, on its row in the list (manage-11). */
+  const live = (serial, name) => `<label class="dd-live"><input type="checkbox" data-dd-live="${esc(serial)}" aria-label="Show what ${esc(name)} hears on the map"${RIDlive.off(serial) ? '' : ' checked'}><span class="sw"></span></label>`;
+  const hidden = serial => RIDlive.off(serial) ? '<div class="rp-sub2">Not on your map</div>' : '';
+  function phoneRow() {
+    const p = phone(); if (!p) return '';
+    const sw = p.serial && RIDlive.paired;
+    return p.name ? `<div class="row" role="button" data-dd="phone"><div class="r-main"><div class="r-title"><span>${esc(p.name)}</span></div><div class="rp-sub">${esc(p.sub)}</div>${sw ? hidden(p.serial) : ''}</div>${sw ? live(p.serial, p.name) : ''}<span class="rp-go">›</span></div>`
+      : `<div class="row" role="button" data-dd="phone"><div class="r-main"><div class="r-title"><span>Pair one with this phone</span></div><div class="rp-sub">Over Bluetooth. No cell signal needed.</div></div><span class="rp-go">›</span></div>`;
+  }
   function listHtml() {
-    let h = hasPlan() ? '' : `<div class="set-sub dd-gap">${NO_PLAN}</div>`;
+    let h = phoneRow() + (hasPlan() ? '' : `<div class="set-sub dd-gap">${NO_PLAN}</div>`);
     h += bad(ui.note && ui.at ? `${ui.note} This is from ${when(ui.at)}.` : ui.note);
     if (!ui.all) return h + (ui.note ? `<div class="set-buttons">${btn('again', 'Try again')}</div>` : '<div class="rp-note">Looking…</div>');
     if (!ui.all.length) h += '<div class="rp-note">None yet. Add yours with the code on its label.</div>';
-    for (const d of ui.all) {
+    const p = phone();
+    if (ui.all.length && hasPlan()) h = `<div class="set-sub dd-gap">Switch one off to keep its drones off your map and out of this phone’s alerts. It still saves its flights.</div>` + h;
+    for (const d of ui.all.filter(d => !(p && p.serial && d.serial === p.serial))) {
       h += `<div class="row" role="button" data-dd-one="${esc(d.serial)}"><div class="r-main"><div class="r-title"><span>${esc(d.name)}</span></div>
         ${battery(d) && !d.silent ? `<div class="rp-sub">${battery(d)}</div>` : ''}<div class="rp-sub${d.silent ? ' hh-bad' : ''}">${seen(d)}</div>
-        ${faults(d).map(f => `<div class="rp-sub hh-bad">${esc(f)}</div>`).join('')}</div><span class="rp-go">›</span></div>`;
+        ${faults(d).map(f => `<div class="rp-sub hh-bad">${esc(f)}</div>`).join('')}${hasPlan() ? hidden(d.serial) : ''}</div>${hasPlan() ? live(d.serial, d.name) : ''}<span class="rp-go">›</span></div>`;
     }
     return h + `<div class="set-buttons">${btn('add', 'Add a drone detector', 'primary')}</div>`;
   }
@@ -65,7 +94,7 @@ window.RIDdetectors = function ({ ask, tell, hasPlan, esc, dist }) {
       ${box('code', 'Code', 'Code, like ABCDE-12345', 'autocapitalize="characters" maxlength="20" required')}
       ${box('name', 'Name', 'Name it, like Truck (optional)', 'autocapitalize="words" maxlength="40"')}
       ${bad(ui.note)}<div class="set-buttons"><button class="btn primary"${ui.busy ? ' disabled' : ''}>${ui.busy ? 'Adding…' : 'Add it'}</button></div>
-      <div class="set-sub">This puts it in your account. Pairing it with this phone over Bluetooth is separate, and is in Settings.</div></form>`;
+      <div class="set-sub">This puts it in your account. Pairing it with this phone over Bluetooth is separate: "Pair one with this phone" at the top of the list.</div></form>`;
   }
   function settingHtml(s) {
     const [name, lo, hi] = SETTINGS[s.key], now = s.waitingFor == null ? s.value : s.waitingFor;
@@ -84,38 +113,17 @@ window.RIDdetectors = function ({ ask, tell, hasPlan, esc, dist }) {
       <div class="set-buttons">${hasPlan() ? btn('beep', 'Find it (beep)', ui.busy === 'beep' ? 'off' : '') : ''}${btn('rename', 'Rename')}</div></div></div>`;
     if (!hasPlan()) h += `<div class="set-sub dd-gap">${NO_PLAN}</div>`;
     else {
-      h += `<div class="row" role="button" data-dd="past"><div class="r-main"><div class="r-title"><span>Heard by this drone detector</span></div><div class="rp-sub">Its flights, also with no phone near it</div></div><span class="rp-go">›</span></div>`;
+      h += `<div class="row" role="button" data-dd="past"><div class="r-main"><div class="r-title"><span>Past flights</span></div><div class="rp-sub">What it heard, also with no phone near it</div></div><span class="rp-go">›</span></div>`;
       const set = (ui.settings || []).filter(s => SETTINGS[s.key] && s.value != null);
       if (set.length) h += `<div class="set-h">Settings</div><div class="set-card">${set.map(settingHtml).join('')}</div>`;
       else if (ui.settings) h += '<div class="set-sub dd-gap">Its settings show here once it has connected to the cloud.</div>';
     }
     return h + `<div class="set-buttons">${btn('remove', 'Remove this drone detector', ui.busy === 'remove' ? 'off' : '')}</div>`;
   }
-  function far(f) {
-    const up = f.maxHeight == null ? '' : `up to ${Math.round(f.maxHeight * 3.28084).toLocaleString('en-US')} ft high`;
-    return [f.closestM == null ? '' : `closest ${dist(f.closestM)}`, up].filter(Boolean).join(' · ').replace(/^./, c => c.toUpperCase()) || `${f.records} messages`;
-  }
-  function pastHtml() {
-    const p = ui.past;
-    if (!p) return ui.note ? bad(ui.note) + `<div class="set-buttons">${btn('again', 'Try again')}</div>` : '<div class="rp-note">Looking for flights…</div>';
-    const items = [...p.flights.map(f => ({ at: f.to, f })), ...p.lost.map(l => ({ at: l.at }))].sort((a, b) => b.at - a.at);
-    let h = '', last = '';
-    if (!items.length) h = '<div class="rp-note">No flights yet. Each drone it hears shows up here.</div>';
-    for (const { at, f } of items) {
-      const label = day(at);
-      if (label !== last) { h += `<div class="sh-section">${last = label}</div>`; }
-      if (!f) { h += '<div class="rp-note">Some detections were lost here: the drone detector’s storage was full</div>'; continue; }
-      const d = { serial: f.droneId };
-      h += `<div class="row rp-row" role="button" data-dd-flight="${esc(f.flightId)}" style="--dc:#22d3ee"><div class="r-icon">${RIDrp.icon(d)}</div><div class="r-main"><div class="r-title"><span>${esc(RIDrp.model(d))}</span></div>
-        <div class="rp-sub">${clock(f.from)} – ${clock(f.to)}</div>
-        <div class="rp-sub2">${ui.busy === f.flightId ? 'Opening…' : far(f)}</div></div><span class="rp-go">›</span></div>`;
-    }
-    return h + bad(ui.note) + (p.next ? `<div class="set-buttons">${btn('older', ui.busy === 'older' ? 'Looking…' : 'Show older flights', ui.busy === 'older' ? 'off' : '')}</div>` : '');
-  }
   function draw() {
     if (!shown) return;
-    if ((ui.view === 'one' || ui.view === 'past') && !one()) { ui.view = 'list'; }
-    const body = { list: listHtml, add: addHtml, one: oneHtml, past: pastHtml }[ui.view]();
+    if (ui.view === 'one' && !one()) { ui.view = 'list'; }
+    const body = { list: listHtml, add: addHtml, one: oneHtml }[ui.view]();
     const html = `<div class="modal-head">${ui.view === 'list' ? '' : '<button class="back" data-dd="back" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>'}
       <div class="modal-title dd-title">${esc(title())}</div><button class="icon-btn plain" data-dd="close" aria-label="Close">✕</button></div>${body}`;
     if (html === drawn || Date.now() < hold) return;
@@ -129,7 +137,11 @@ window.RIDdetectors = function ({ ask, tell, hasPlan, esc, dist }) {
   // ------------------------------------------------------------------ what it asks the cloud
   async function loadList() {
     const mine = ui;
-    try { const all = await ask('handhelds.list'); if (mine !== ui) return; Object.assign(ui, { all, at: Date.now() }); if (ui.view === 'list') ui.note = ''; }
+    try {
+      const all = await ask('handhelds.list'); if (mine !== ui) return;
+      Object.assign(ui, { all, at: Date.now() }); if (ui.view === 'list') ui.note = '';
+      const p = phone(); for (const s of RIDlive.list()) if (!all.some(d => d.serial === s) && !(p && p.serial === s)) RIDlive.set(s, true);   // gone from the account
+    }
     catch (e) { if (mine === ui && ui.view === 'list') ui.note = why(e); }
     if (mine === ui) draw();
   }
@@ -138,7 +150,7 @@ window.RIDdetectors = function ({ ask, tell, hasPlan, esc, dist }) {
     if (!hasPlan()) return;
     try { const s = await ask('handhelds.settings', { serial }); if (mine === asking) { ui.settings = s; draw(); } } catch (e) { /* the next look gets it */ }
   }
-  function openOne(serial) { go('one', { serial, settings: null, asked: new Set(), past: null }); loadSettings(); }
+  function openOne(serial) { go('one', { serial, settings: null, asked: new Set() }); loadSettings(); }
   async function change(key, value) {
     const mine = ++asking, serial = ui.serial;   // only the newest answer counts
     ui.asked.add(key); ui.note = '';
@@ -192,35 +204,15 @@ window.RIDdetectors = function ({ ask, tell, hasPlan, esc, dist }) {
     if (mine === turn) go('list'); else draw();
     loadList();
   }
-  async function loadPast(older) {
-    const mine = turn;
-    if (older) ui.busy = 'older';
-    ui.note = ''; draw();
-    try {
-      const p = await ask('drones.history', { serial: ui.serial, ...(older ? { before: ui.past.next } : {}) });
-      if (mine !== turn) return;
-      ui.past = older ? { flights: [...ui.past.flights, ...p.flights], lost: [...ui.past.lost, ...p.lost], next: p.next } : p;
-    } catch (e) { if (mine !== turn) return; ui.note = why(e); }
-    ui.busy = ''; draw();
-  }
-  /** The flight in the app's own replay (app.js). When it ends, this list comes back. */
-  async function replay(id) {
-    const mine = turn, f = ui.past.flights.find(x => x.flightId === id);
-    if (!f || ui.busy) return;
-    ui.busy = id; ui.note = ''; draw();
-    let points;
-    try { points = await ask('drones.track', { flightId: id }); } catch (e) { if (mine === turn) { ui.busy = ''; ui.note = why(e); draw(); } return; }
-    if (mine !== turn) return;
-    ui.busy = '';
+  /** One of `flights` as the app's own replay takes it (app.js), or null when the drone never sent its position. */
+  async function track(f) {
     const pts = [], pil = [];
-    for (const p of points) {
+    for (const p of await ask('drones.track', { flightId: f.flightId })) {
       const t = p.at / 1000, q = pil[pil.length - 1];
       if (p.pilotLat != null && p.pilotLon != null && (!q || q[1] !== p.pilotLat || q[2] !== p.pilotLon)) pil.push([t, p.pilotLat, p.pilotLon]);
       if (p.lat != null && p.lon != null) pts.push([t, p.lat, p.lon, p.height, p.altGeo, p.speed, p.vspeed, p.dir, p.rssi]);
     }
-    if (!pts.length) { ui.note = 'That drone never sent its position, so there is nothing to replay.'; return draw(); }
-    hide(); document.getElementById('settings').classList.add('hidden');
-    RIDrp.start(RIDrp.flight({ id: f.droneId || f.mac || id, pil, meta: { serial: f.droneId || undefined, MAC: f.mac || undefined } }, pts), { back: show });
+    return pts.length ? RIDrp.flight({ id: f.droneId || f.mac || f.flightId, pil, meta: { serial: f.serial, MAC: f.mac || undefined } }, pts) : null;
   }
 
   // ------------------------------------------------------------------ opening, closing, taps
@@ -228,31 +220,41 @@ window.RIDdetectors = function ({ ask, tell, hasPlan, esc, dist }) {
   function hide() { shown = false; hold = 0; root.classList.add('hidden'); }
   function back() {
     if (!shown) return false;
-    if (ui.view === 'list') hide(); else if (ui.view === 'past') { go('one'); loadSettings(); } else go('list');
+    if (ui.view === 'list') hide(); else go('list');
     return true;
   }
   root.addEventListener('click', e => {
     if (e.target === root) return hide();
-    const b = e.target.closest('[data-dd]'), d = e.target.closest('[data-dd-one]'), f = e.target.closest('[data-dd-flight]');
+    if (e.target.closest('.dd-live')) return;   // its switch, not its row
+    const b = e.target.closest('[data-dd]'), d = e.target.closest('[data-dd-one]');
     if (d) return openOne(d.dataset.ddOne);
-    if (f) return replay(f.dataset.ddFlight);
     if (!b) return;
-    ({ close: hide, back, add: () => go('add', { form: {} }), again: () => ui.view === 'past' ? loadPast() : loadList(), rename, remove, beep, past: () => { go('past', { past: null }); loadPast(); }, older: () => loadPast(true) })[b.dataset.dd]();
+    ({ close: hide, back, phone: () => { hide(); window.RIDhh.open(show); }, add: () => go('add', { form: {} }), again: loadList, rename, remove, beep, past: () => { hide(); document.getElementById('settings').classList.add('hidden'); window.RIDpast.open({ by: ui.serial, back: show }); } })[b.dataset.dd]();
   });
   root.addEventListener('submit', e => { e.preventDefault(); if (!ui.busy) add(new FormData(e.target)); });
   root.addEventListener('pointerdown', e => { if (e.target.closest('input[type=range]')) hold = Date.now() + 60000; });   // never redraw under a finger
   root.addEventListener('pointerup', () => { if (hold) hold = Date.now() + 300; });
   root.addEventListener('change', e => {
+    const l = e.target.closest('[data-dd-live]');
+    if (l) { RIDlive.set(l.dataset.ddLive, l.checked); hold = Date.now() + 300; setTimeout(draw, 320); return; }   // let the switch slide first
     const s = e.target.closest('[data-dd-set]'); if (!s) return;
     hold = 0; change(s.dataset.ddSet, s.type === 'checkbox' ? s.checked : +s.value);
   });
   const looking = () => shown && !document.hidden;
   setInterval(() => { if (looking() && ui.view !== 'add') loadList(); }, LIST_MS);
+  setInterval(() => { if (looking() && ui.view === 'list') draw(); }, 1000);   // the paired one's state, from the phone link
   setInterval(() => { if (looking() && ui.view === 'one' && (!ui.settings || ui.settings.some(s => s.waitingFor != null))) loadSettings(); }, WAIT_MS);
 
   return {
     open() { go('list'); show(); loadList(); },
+    /** For the paired one's Bluetooth page: is it in the account, and open its account page. */
+    has: serial => !!serial && (ui.all || []).some(h => h.serial === serial),
+    openOne(serial) { show(); openOne(serial); },
     back,
+    /** For "Past flights" (app.js): the account's drone detectors, and the flights they sent to the cloud. */
+    ready: () => signedIn() && hasPlan(), list: () => ui.all || [], load: loadList,
+    flights: (serial, before) => ask('drones.history', { limit: 100, ...(serial ? { serial } : {}), ...(before ? { before } : {}) }),
+    track,
     /** Signed out: nothing of the account stays on the screen or in memory. */
     forget() { ui = fresh(); turn++; asking++; hide(); card.innerHTML = drawn = ''; },
   };
