@@ -19,7 +19,7 @@
     set(v) { try { if (v) localStorage.setItem('rid.account', JSON.stringify(v)); else localStorage.removeItem('rid.account'); } catch (e) { } },
   };
   let acct = store.get();      // { email, id, refresh, until, role }
-  const ui = { step: 'email', email: '', busy: false, err: '', session: '', how: '' };
+  const ui = { step: 'email', email: '', busy: false, err: '', ok: '', session: '', how: '' };
   let plan = null, drones = new Map(), since = 0, seq = 0;
   let me = null, due = true;   // what the cloud last said about the person: their account, their role in it, who has added them to another
 
@@ -76,7 +76,7 @@
   }
   function forget() {
     clear();
-    acct = null; due = true; store.set(null); Object.assign(ui, { step: 'email', err: '', session: '' });
+    acct = null; due = true; store.set(null); Object.assign(ui, { step: 'email', err: '', ok: '', session: '' }); leaving.forget();
   }
   async function signOut() {
     const refresh = acct.refresh;
@@ -88,7 +88,7 @@
     if (Date.now() < acct.until - 300000) return acct.id;
     renewing = renewing || cognito('InitiateAuth', { AuthFlow: 'REFRESH_TOKEN_AUTH', AuthParameters: { REFRESH_TOKEN: acct.refresh } })
       .then(r => { if (acct) keep(acct.email, r.AuthenticationResult); })
-      .catch(e => { if (e.type === 'NotAuthorizedException' && acct) { forget(); ui.err = 'Please sign in again.'; render(); } throw e; })
+      .catch(e => { if (['NotAuthorizedException', 'UserNotFoundException'].includes(e.type) && acct) { forget(); ui.err = 'Please sign in again.'; render(); } throw e; })
       .finally(() => { renewing = null; });
     await renewing;
     return acct.id;
@@ -175,6 +175,8 @@
   }
   const canChange = () => !acct || acct.role !== 'viewer';
   const people = RIDpeople({ ask, tell, me: () => me, look, esc });   // who is in the account (people.js)
+  const leaving = RIDdeleteAccount({ ask, tell, email: () => acct && acct.email, esc,   // "Delete my account" (delete-account.js)
+    gone() { const refresh = acct.refresh; forget(); Object.assign(ui, { email: '', ok: 'Your account is deleted.' }); render(); cognito('RevokeToken', { Token: refresh }).catch(() => { }); } });
   const screens = RIDdetectors({ ask, tell, signedIn: () => !!acct, hasPlan: () => plan !== 'no', canChange, look, esc, dist });   // "My drone detectors" (detectors.js)
   window.RIDmine = screens;   // the paired drone detector's page links to its account page (app.js)
   const phoneBack = RID.back;
@@ -192,6 +194,7 @@
       if (due) await look();
       if (plan === 'yes') { const live = await ask('drones.live', since ? { since } : undefined); if (mine === seq) take(live); }
     } catch (e) {
+      if (e.type === 'UNAUTHORIZED' && mine === seq) { forget(); ui.err = 'This account was deleted.'; render(); }   // on another phone
       if (e.type === 'FORBIDDEN' && mine === seq) { plan = 'no'; due = true; drones = new Map(); since = 0; render(); }
       // Anything else is no signal: what is on the map ages there, and the next try picks up where this one left off.
     } finally { polling = false; }
@@ -203,11 +206,11 @@
   // ------------------------------------------------------------------ Settings › Account
   const card = document.createElement('div');
   card.className = 'set-card'; card.id = 'account';
-  document.querySelector('#settings [data-page="account"]').append(card, people.card);
+  document.querySelector('#settings [data-page="account"]').append(card, people.card, leaving.card);
   const accountCard = document.getElementById('grp-account'), mineRow = document.getElementById('row-mine');   // on the first page of Settings
   accountCard.classList.remove('hidden');   // "My drone detectors" shows once signed in, in place of the paired one's row (render)
   let toMine = false;   // signing in from the "My drone detectors" row goes on to the list
-  accountCard.addEventListener('click', () => { toMine = false; if (acct) { due = true; poll(); people.load(); } });
+  accountCard.addEventListener('click', () => { toMine = false; leaving.forget(); if (acct) { due = true; poll(); people.load(); } });
   mineRow.addEventListener('click', () => {
     if (acct) return screens.open();
     document.querySelector('#settings [data-go="account"]').click(); toMine = true;
@@ -223,7 +226,7 @@
   const words = e => WORDS[e.type] || (e instanceof Refused ? 'Sign-in isn’t working right now. Try again later.' : 'No connection. Signing in needs data.');
 
   function render() {
-    const off = ui.busy ? ' disabled' : '', err = ui.err ? `<div class="set-sub" role="alert" style="margin-top:8px;color:var(--bad,#ef4444)">${esc(ui.err)}</div>` : '';
+    const off = ui.busy ? ' disabled' : '', err = ui.err ? `<div class="set-sub" role="alert" style="margin-top:8px;color:var(--bad,#ef4444)">${esc(ui.err)}</div>` : ui.ok ? `<div class="hh-ok" role="status">${esc(ui.ok)}</div>` : '';
     document.getElementById('acct-name').textContent = acct ? acct.email : 'Sign in';
     document.getElementById('acct-sub').textContent = acct ? (me && (me.invites || []).length ? 'You have been added to an account' : 'Signed in') : 'See your drone detectors anywhere';
     mineRow.classList.toggle('hidden', !acct); mineRow.dataset.signedIn = acct ? '1' : ''; mineRow.dataset.viewer = canChange() ? '' : '1';
@@ -246,7 +249,7 @@
   }
   async function run(step) {
     if (ui.busy) return;
-    ui.busy = true; ui.err = ''; render();
+    ui.busy = true; ui.err = ui.ok = ''; render();
     try { await step(); } catch (e) { ui.err = words(e); } finally { ui.busy = false; render(); }
     const box = card.querySelector('input'); if (box) { const v = box.value; box.value = ''; box.value = v; box.focus(); }   // the cursor goes to the end, to correct what is there
   }
@@ -258,7 +261,7 @@
       run(async () => { Object.assign(ui, await sendCode(ui.email)); ui.step = 'code'; });
     } else {
       const code = String(f.get('code')).replace(/\D/g, '');
-      run(async () => { await useCode(code); ui.step = 'email'; plan = null; due = true;
+      run(async () => { await useCode(code); ui.step = 'email'; plan = null; due = true; leaving.forget();
         if (!toMine) return poll();
         toMine = false; await look().catch(() => { });
         if (!me || !(me.invites || []).length) screens.open();   // someone has added them: that question comes first, on this page

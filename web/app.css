@@ -876,7 +876,11 @@ body.is-3d #controls .c3d { display: grid; }
 .dd-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .back + .dd-title { margin: 0 12px; }
 .dd-gap { margin: 12px 2px; }
-#account .btn, #people .btn { flex: auto; padding: 0 14px; }
+#account .btn, #people .btn, #delete-account .btn { flex: auto; padding: 0 14px; }
+.btn.danger { color: #fca5a5; } [data-theme="light"] .btn.danger { color: #b91c1c; }
+.del-h { margin-top: 12px; font-size: 13px; font-weight: 650; }
+.del-list { margin: 4px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.5; color: var(--muted); }
+.del-list li { overflow-wrap: anywhere; } .del-list + .set-sub { margin-top: 12px; }
 .dd-value { flex: none; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
 /* The people in the account (people.js) */
 .pp-row { display: flex; align-items: center; gap: 8px; min-height: 56px; padding: 6px 0; border-top: 1px solid var(--line2); }
@@ -928,3 +932,10 @@ body.is-3d #controls .c3d { display: grid; }
 .set.go:active { opacity: .6; }
 .chev { width: 20px; height: 20px; flex: none; color: var(--muted); }
 .set-note { margin: 0 8px 12px; }
+/* Settings › Privacy policy: the words of privacy.html */
+.legal { font-size: 15px; line-height: 1.5; padding: 16px; overflow-wrap: anywhere; }
+.legal h1 { display: none; } .legal h2 { font-size: 16px; font-weight: 650; margin: 24px 0 6px; }
+.legal p { margin: 0 0 10px; } .legal ul { margin: 0 0 10px; padding-left: 18px; } .legal li { margin: 0 0 6px; }
+.legal .when { color: var(--muted); font-size: 13px; }
+.legal table { width: 100%; border-collapse: collapse; margin: 0 0 10px; } .legal td { padding: 8px 0; border-top: 1px solid var(--line); vertical-align: top; }
+.legal td + td { padding-left: 14px; white-space: nowrap; text-align: right; }

@@ -2813,7 +2813,15 @@
     const r = e.target.closest('[data-go]'); if (!r) return;
     hhBack = null; openSet(r.dataset.go); haptic();
     if (r.dataset.go === 'hh') hhLook();
+    if (r.dataset.go === 'privacy') showPrivacy();
   });
+  // The policy is one file, privacy.html, which is also the public page: its words are shown here in the app's own look
+  function showPrivacy() {
+    const box = $('#privacy'); if (box.firstChild) return;
+    fetch('privacy.html').then(r => r.text()).then(t => {
+      box.innerHTML = new DOMParser().parseFromString(t, 'text/html').querySelector('main').innerHTML;
+    }).catch(() => { box.textContent = 'The privacy policy didn’t open. Close Settings and try again.'; });
+  }
   // Opening the drone detector page starts looking for one at once, unless there is a note to read first
   function hhLook() { const h = hhState(); if (h && A && !h.saved && !h.note && !h.picking && !['approved', 'picking', 'pairing', 'connecting'].includes(h.state)) A.handheldPick(true); }
   modal.addEventListener('click', e => { if (e.target === modal || e.target.closest('[data-close]')) modal.classList.add('hidden'); });
