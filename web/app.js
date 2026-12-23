@@ -2997,7 +2997,7 @@
   function renderHandheld(force) {
     const h = hhState(), t = (S.liveSt || S.st || {}).t || 0;
     $('#row-hh').classList.toggle('hidden', !h || signedIn());
-    if (signedIn()) $('#mine-sub').textContent = window.RIDhh.summary() || 'See them from anywhere, or add one';
+    if (signedIn()) $('#mine-sub').textContent = window.RIDhh.summary() || $('#mine-sub').dataset.none;
     if (!h) { if (setPage === 'hh') openSet('main'); return; }
     const hb = h.hb || {}, bat = hb.bat || {}, paired = h.saved || h.state === 'approved';
     $('#hh-name').textContent = paired ? h.name || 'Drone detector' : addWords();
@@ -3060,7 +3060,7 @@
           (btns ? `<div class="set-buttons" style="margin:10px 0 2px">${btns}</div>` : '') + '</div>';
       }
       if (signedIn() && window.RIDmine && RIDmine.has(h.serial))
-        html += `<button class="set go" data-hh="acct"><div><div class="set-name">In your account</div><div class="set-sub">What it heard with no phone near it, its name, removing it</div></div><svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`;
+        html += `<button class="set go" data-hh="acct"><div><div class="set-name">In your account</div><div class="set-sub">What it heard with no phone near it${$('#row-mine').dataset.viewer ? '' : ', its name, removing it'}</div></div><svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`;
       html += `<div class="set-buttons"><button class="btn" data-hh="forget">Forget this drone detector</button></div>`;
     }
     hhCard.innerHTML = html;

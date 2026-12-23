@@ -876,7 +876,17 @@ body.is-3d #controls .c3d { display: grid; }
 .dd-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .back + .dd-title { margin: 0 12px; }
 .dd-gap { margin: 12px 2px; }
-#account .btn { flex: auto; padding: 0 14px; }
+#account .btn, #people .btn { flex: auto; padding: 0 14px; }
+.dd-value { flex: none; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+/* The people in the account (people.js) */
+.pp-row { display: flex; align-items: center; gap: 8px; min-height: 56px; padding: 6px 0; border-top: 1px solid var(--line2); }
+.set-sub + .pp-row { margin-top: 10px; }
+.pp-who { flex: 1; min-width: 0; }
+.pp-who .set-name { overflow-wrap: anywhere; }
+.pp-row select { flex: none; min-height: 44px; font: inherit; font-size: 15px; font-weight: 600; color: var(--text); background: rgba(255,255,255,.07); border: 0; border-radius: 14px; padding: 0 10px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); }
+[data-theme="light"] .pp-row select { background: rgba(15,23,42,.05); box-shadow: inset 0 0 0 1px rgba(15,23,42,.10); }
+.pp-pick { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 6px 0; cursor: pointer; }
+.set-key .pp-pick input { flex: none; width: 22px; height: 22px; margin: 0; padding: 0; box-shadow: none; accent-color: var(--brand); }
 .dd-live { flex: none; display: grid; place-items: center; min-height: 44px; cursor: pointer; }
 .dd-live input { position: absolute; opacity: 0; pointer-events: none; }
 .dd-live input:checked + .sw { background: linear-gradient(180deg, var(--brand-hi), var(--brand)); box-shadow: inset 0 1px 1px rgba(255,255,255,.45); }

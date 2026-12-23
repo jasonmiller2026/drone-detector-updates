@@ -18,9 +18,10 @@
     get() { try { return JSON.parse(localStorage.getItem('rid.account')); } catch (e) { return null; } },
     set(v) { try { if (v) localStorage.setItem('rid.account', JSON.stringify(v)); else localStorage.removeItem('rid.account'); } catch (e) { } },
   };
-  let acct = store.get();      // { email, id, refresh, until }
+  let acct = store.get();      // { email, id, refresh, until, role }
   const ui = { step: 'email', email: '', busy: false, err: '', session: '', how: '' };
   let plan = null, drones = new Map(), since = 0, seq = 0;
+  let me = null, due = true;   // what the cloud last said about the person: their account, their role in it, who has added them to another
 
   // ------------------------------------------------------------------ sign-in (Amazon Cognito, no password)
   class Refused extends Error { constructor(type, message) { super(message); this.type = type; } }
@@ -64,13 +65,18 @@
     keep(email, r.AuthenticationResult);
   }
   function keep(email, t) {
-    acct = { email, id: t.IdToken, refresh: t.RefreshToken || acct.refresh, until: Date.now() + t.ExpiresIn * 1000 };
+    acct = { email, id: t.IdToken, refresh: t.RefreshToken || acct.refresh, until: Date.now() + t.ExpiresIn * 1000, role: acct ? acct.role : undefined };
     store.set(acct);
   }
+  /** Nothing of an account stays behind: signed out, or no longer in it. */
+  function clear() {
+    screens.forget(); people.forget(); if (window.RIDpast) RIDpast.forget();
+    for (const s of RIDlive.list()) RIDlive.set(s, true);   // there is no list any more to switch one back on in
+    me = null; plan = null; drones = new Map(); since = 0; seq++;
+  }
   function forget() {
-    screens.forget(); if (window.RIDpast) RIDpast.forget();
-    for (const s of RIDlive.list()) RIDlive.set(s, true);   // signed out there is no list to switch one back on in
-    acct = null; plan = null; drones = new Map(); since = 0; seq++; store.set(null); Object.assign(ui, { step: 'email', err: '', session: '' });
+    clear();
+    acct = null; due = true; store.set(null); Object.assign(ui, { step: 'email', err: '', session: '' });
   }
   async function signOut() {
     const refresh = acct.refresh;
@@ -158,7 +164,18 @@
     }
     return { ...st, drones: [...all.values()] };
   }
-  const screens = RIDdetectors({ ask, tell, signedIn: () => !!acct, hasPlan: () => plan !== 'no', esc, dist });   // "My drone detectors" (detectors.js)
+  /** Asks who is signed in and what they may do. An owner can change that at any time, so it is asked again every minute. */
+  async function look() {
+    const mine = seq, now = await ask('me');
+    if (mine !== seq || !acct) return;
+    if (me && me.account !== now.account) clear();   // they joined another account, or were taken out of this one
+    me = now; plan = now.plan ? 'yes' : 'no'; due = false;
+    if (acct.role !== now.role) { acct.role = now.role; store.set(acct); }
+    people.changed(); screens.changed(); render();
+  }
+  const canChange = () => !acct || acct.role !== 'viewer';
+  const people = RIDpeople({ ask, tell, me: () => me, look, esc });   // who is in the account (people.js)
+  const screens = RIDdetectors({ ask, tell, signedIn: () => !!acct, hasPlan: () => plan !== 'no', canChange, look, esc, dist });   // "My drone detectors" (detectors.js)
   window.RIDmine = screens;   // the paired drone detector's page links to its account page (app.js)
   const phoneBack = RID.back;
   RID.back = () => screens.back() || phoneBack();
@@ -172,25 +189,25 @@
     polling = true;
     const mine = seq;
     try {
-      if (!plan) { const me = await ask('me'); if (mine === seq) { plan = me.plan ? 'yes' : 'no'; render(); } }
+      if (due) await look();
       if (plan === 'yes') { const live = await ask('drones.live', since ? { since } : undefined); if (mine === seq) take(live); }
     } catch (e) {
-      if (e.type === 'FORBIDDEN' && mine === seq) { plan = 'no'; drones = new Map(); since = 0; render(); }
+      if (e.type === 'FORBIDDEN' && mine === seq) { plan = 'no'; due = true; drones = new Map(); since = 0; render(); }
       // Anything else is no signal: what is on the map ages there, and the next try picks up where this one left off.
     } finally { polling = false; }
   }
   setInterval(poll, POLL_S * 1000);
-  setInterval(() => { if (plan === 'no') plan = null; }, 60000);   // look again for a plan that has started
+  setInterval(() => { due = true; }, 60000);   // a plan that has started, another role, someone who has added them
   document.addEventListener('visibilitychange', poll);
 
   // ------------------------------------------------------------------ Settings › Account
   const card = document.createElement('div');
   card.className = 'set-card'; card.id = 'account';
-  document.querySelector('#settings [data-page="account"]').append(card);
+  document.querySelector('#settings [data-page="account"]').append(card, people.card);
   const accountCard = document.getElementById('grp-account'), mineRow = document.getElementById('row-mine');   // on the first page of Settings
   accountCard.classList.remove('hidden');   // "My drone detectors" shows once signed in, in place of the paired one's row (render)
   let toMine = false;   // signing in from the "My drone detectors" row goes on to the list
-  accountCard.addEventListener('click', () => { toMine = false; });
+  accountCard.addEventListener('click', () => { toMine = false; if (acct) { due = true; poll(); people.load(); } });
   mineRow.addEventListener('click', () => {
     if (acct) return screens.open();
     document.querySelector('#settings [data-go="account"]').click(); toMine = true;
@@ -208,9 +225,11 @@
   function render() {
     const off = ui.busy ? ' disabled' : '', err = ui.err ? `<div class="set-sub" role="alert" style="margin-top:8px;color:var(--bad,#ef4444)">${esc(ui.err)}</div>` : '';
     document.getElementById('acct-name').textContent = acct ? acct.email : 'Sign in';
-    document.getElementById('acct-sub').textContent = acct ? 'Signed in' : 'See your drone detectors anywhere';
-    mineRow.classList.toggle('hidden', !acct); mineRow.dataset.signedIn = acct ? '1' : '';
-    document.getElementById('mine-sub').textContent = acct ? (window.RIDhh && RIDhh.summary()) || 'See them from anywhere, or add one' : 'Sign in to see them from anywhere';
+    document.getElementById('acct-sub').textContent = acct ? (me && (me.invites || []).length ? 'You have been added to an account' : 'Signed in') : 'See your drone detectors anywhere';
+    mineRow.classList.toggle('hidden', !acct); mineRow.dataset.signedIn = acct ? '1' : ''; mineRow.dataset.viewer = canChange() ? '' : '1';
+    const mine = document.getElementById('mine-sub');
+    mine.dataset.none = canChange() ? 'See them from anywhere, or add one' : 'See them from anywhere';   // while none is paired with this phone (app.js too)
+    mine.textContent = acct ? (window.RIDhh && RIDhh.summary()) || mine.dataset.none : 'Sign in to see them from anywhere';
     if (acct) {
       card.innerHTML = `<div class="set-key"><div class="set-name">${esc(acct.email)}</div><div class="set-sub">${
         plan === 'no' ? 'This account has no cloud plan. Everything else in the app works without one.' : 'The map also shows what your drone detectors hear, wherever they are.'
@@ -239,7 +258,11 @@
       run(async () => { Object.assign(ui, await sendCode(ui.email)); ui.step = 'code'; });
     } else {
       const code = String(f.get('code')).replace(/\D/g, '');
-      run(async () => { await useCode(code); ui.step = 'email'; plan = null; poll(); if (toMine) { toMine = false; screens.open(); } });
+      run(async () => { await useCode(code); ui.step = 'email'; plan = null; due = true;
+        if (!toMine) return poll();
+        toMine = false; await look().catch(() => { });
+        if (!me || !(me.invites || []).length) screens.open();   // someone has added them: that question comes first, on this page
+      });
     }
   });
   card.addEventListener('click', e => {

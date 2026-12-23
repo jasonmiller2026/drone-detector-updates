@@ -20,10 +20,11 @@ window.RIDlive = (function () {
     },
   };
 })();
-window.RIDdetectors = function ({ ask, tell, signedIn, hasPlan, esc, dist }) {
+window.RIDdetectors = function ({ ask, tell, signedIn, hasPlan, canChange, look, esc, dist }) {
   const LIST_MS = 60000, WAIT_MS = 3000, BEEP_TRIES = 16;
   const SETTINGS = { led_pct: ['Light brightness', 'Dim', 'Bright'], buzzer_pct: ['Buzzer loudness', 'Quiet', 'Loud'], beep_new: ['Beep on a new drone'] };
   const NO_PLAN = 'This account has no cloud plan. Without one a drone detector sends nothing to the cloud, so it can’t be seen or changed from here.';
+  const NOT_YOU = 'Only an owner or admin of this account can change its drone detectors.';
   const root = document.createElement('div');
   root.id = 'detectors'; root.className = 'modal hidden';
   const card = document.createElement('div');   // kept between drawings, so it slides up only once
@@ -54,7 +55,7 @@ window.RIDdetectors = function ({ ask, tell, signedIn, hasPlan, esc, dist }) {
     return out;
   }
   const why = e => !e.type ? 'No connection. This needs data.' : e.type === 'NOT_FOUND' ? 'That drone detector isn’t in your account any more.'
-    : e.type === 'FORBIDDEN' ? NO_PLAN : 'That didn’t work just now. Try again later.';
+    : e.type === 'FORBIDDEN' ? NO_PLAN : e.type === 'UNAUTHORIZED' ? (look().catch(() => { }), NOT_YOU) : 'That didn’t work just now. Try again later.';
 
   // ------------------------------------------------------------------ what it draws
   const bad = t => t ? `<div class="hh-note" role="alert">${esc(t)}</div>` : '';
@@ -77,7 +78,7 @@ window.RIDdetectors = function ({ ask, tell, signedIn, hasPlan, esc, dist }) {
     let h = phoneRow() + (hasPlan() ? '' : `<div class="set-sub dd-gap">${NO_PLAN}</div>`);
     h += bad(ui.note && ui.at ? `${ui.note} This is from ${when(ui.at)}.` : ui.note);
     if (!ui.all) return h + (ui.note ? `<div class="set-buttons">${btn('again', 'Try again')}</div>` : '<div class="rp-note">Looking…</div>');
-    if (!ui.all.length) h += '<div class="rp-note">None yet. Add yours with the code on its label.</div>';
+    if (!ui.all.length) h += `<div class="rp-note">${canChange() ? 'None yet. Add yours with the code on its label.' : 'None yet. An owner or admin of this account can add one.'}</div>`;
     const p = phone();
     if (ui.all.length && hasPlan()) h = `<div class="set-sub dd-gap">Switch one off to keep its drones off your map and out of this phone’s alerts. It still saves its flights.</div>` + h;
     for (const d of ui.all.filter(d => !(p && p.serial && d.serial === p.serial))) {
@@ -85,7 +86,7 @@ window.RIDdetectors = function ({ ask, tell, signedIn, hasPlan, esc, dist }) {
         ${battery(d) && !d.silent ? `<div class="rp-sub">${battery(d)}</div>` : ''}<div class="rp-sub${d.silent ? ' hh-bad' : ''}">${seen(d)}</div>
         ${faults(d).map(f => `<div class="rp-sub hh-bad">${esc(f)}</div>`).join('')}${hasPlan() ? hidden(d.serial) : ''}</div>${hasPlan() ? live(d.serial, d.name) : ''}<span class="rp-go">›</span></div>`;
     }
-    return h + `<div class="set-buttons">${btn('add', 'Add a drone detector', 'primary')}</div>`;
+    return canChange() ? h + `<div class="set-buttons">${btn('add', 'Add a drone detector', 'primary')}</div>` : h;
   }
   function addHtml() {
     const box = (name, label, hint, more) => `<input name="${name}" placeholder="${hint}" aria-label="${label}" value="${esc(ui.form[name] || '')}" autocomplete="off" spellcheck="false" ${more}>`;
@@ -98,6 +99,7 @@ window.RIDdetectors = function ({ ask, tell, signedIn, hasPlan, esc, dist }) {
   }
   function settingHtml(s) {
     const [name, lo, hi] = SETTINGS[s.key], now = s.waitingFor == null ? s.value : s.waitingFor;
+    if (!canChange()) return `<div class="set"><div class="set-name">${name}</div><div class="dd-value">${lo ? `${+s.value}%` : s.value ? 'On' : 'Off'}</div></div>`;
     const line = s.waitingFor != null ? '<div class="hh-ok">Waiting for the drone detector</div>'
       : s.refused && ui.asked.has(s.key) ? '<div class="hh-note">The drone detector didn’t take that change. It kept its old setting.</div>' : '';
     if (lo) return `<div class="hh-set"><div class="set-name">${name}</div><div class="slider-row"><span>${lo}</span><input type="range" min="0" max="100" step="5" value="${+now}" data-dd-set="${s.key}" aria-label="${name}"><span>${hi}</span></div>${line}</div>`;
@@ -110,7 +112,7 @@ window.RIDdetectors = function ({ ask, tell, signedIn, hasPlan, esc, dist }) {
     const lines = [battery(d), `<span${d.silent ? ' class="hh-bad"' : ''}>${seen(d)}</span>`, rx, ...rest.map(f => `<span class="hh-bad">${esc(f)}</span>`),
       `Serial ${esc(d.serial)}${d.software && d.software.s3 ? ' · software ' + esc(d.software.s3) : ''}`];
     let h = `<div class="set-card"><div class="set-key"><div class="hh-ok">${lines.filter(Boolean).join('<br>')}</div>${bad(ui.note)}${ui.beep ? `<div class="hh-ok" role="status"><b>${esc(ui.beep)}</b></div>` : ''}
-      <div class="set-buttons">${hasPlan() ? btn('beep', 'Find it (beep)', ui.busy === 'beep' ? 'off' : '') : ''}${btn('rename', 'Rename')}</div></div></div>`;
+      ${canChange() ? `<div class="set-buttons">${hasPlan() ? btn('beep', 'Find it (beep)', ui.busy === 'beep' ? 'off' : '') : ''}${btn('rename', 'Rename')}</div>` : ''}</div></div>`;
     if (!hasPlan()) h += `<div class="set-sub dd-gap">${NO_PLAN}</div>`;
     else {
       h += `<div class="row" role="button" data-dd="past"><div class="r-main"><div class="r-title"><span>Past flights</span></div><div class="rp-sub">What it heard, also with no phone near it</div></div><span class="rp-go">›</span></div>`;
@@ -118,11 +120,12 @@ window.RIDdetectors = function ({ ask, tell, signedIn, hasPlan, esc, dist }) {
       if (set.length) h += `<div class="set-h">Settings</div><div class="set-card">${set.map(settingHtml).join('')}</div>`;
       else if (ui.settings) h += '<div class="set-sub dd-gap">Its settings show here once it has connected to the cloud.</div>';
     }
+    if (!canChange()) return h + `<div class="set-sub dd-gap">${NOT_YOU}</div>`;
     return h + `<div class="set-buttons">${btn('remove', 'Remove this drone detector', ui.busy === 'remove' ? 'off' : '')}</div>`;
   }
   function draw() {
     if (!shown) return;
-    if (ui.view === 'one' && !one()) { ui.view = 'list'; }
+    if ((ui.view === 'one' && !one()) || (ui.view === 'add' && !canChange())) ui.view = 'list';
     const body = { list: listHtml, add: addHtml, one: oneHtml }[ui.view]();
     const html = `<div class="modal-head">${ui.view === 'list' ? '' : '<button class="back" data-dd="back" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>'}
       <div class="modal-title dd-title">${esc(title())}</div><button class="icon-btn plain" data-dd="close" aria-label="Close">✕</button></div>${body}`;
@@ -251,6 +254,8 @@ window.RIDdetectors = function ({ ask, tell, signedIn, hasPlan, esc, dist }) {
     has: serial => !!serial && (ui.all || []).some(h => h.serial === serial),
     openOne(serial) { show(); openOne(serial); },
     back,
+    /** Their role in the account may have changed. */
+    changed: draw,
     /** For "Past flights" (app.js): the account's drone detectors, and the flights they sent to the cloud. */
     ready: () => signedIn() && hasPlan(), list: () => ui.all || [], load: loadList,
     flights: (serial, before) => ask('drones.history', { limit: 100, ...(serial ? { serial } : {}), ...(before ? { before } : {}) }),
