@@ -23,6 +23,7 @@
     const y = Math.sin(dl) * Math.cos(p2), x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
     return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
   }
+  const MAPS = A && A.platform === 'ios' ? 'Apple Maps' : 'Google Maps';   // what the phone app opens
   const compass = b => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(b / 45) % 8];
   const ft = m => m == null || !isFinite(m) ? '—' : Math.round(m * FT).toLocaleString('en-US');
   const fmtDist = m => m == null ? '—' : (m * FT < 1000 ? Math.round(m * FT) + ' ft' : (m / MI).toFixed(m / MI < 10 ? 2 : 1) + ' mi');
@@ -219,10 +220,11 @@
 
   // ------------------------------------------------------------------ map
   const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/';
+  const mapUrl = window.mapUrl || (u => u);   // iPhone: the files a saved area can hold are asked for through the app (ios-app/Web/shim.js)
   const IMG = {
     latest: ESRI + 'World_Imagery/MapServer/tile/{z}/{y}/{x}',
     ohio: 'https://maps.ohio.gov/image/rest/services/osip_3_cache/MapServer/tile/{z}/{y}/{x}',   // OSIP III leaf-off, 3-6 in
-    usgs: 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}',   // USGS topo, public domain
+    usgs: mapUrl('https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}'),   // USGS topo, public domain
     wbCfg: 'https://s3-us-west-2.amazonaws.com/config.maptiles.arcgis.com/waybackconfig.json',
     wbMap: 'https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tilemap/',
   };
@@ -245,12 +247,12 @@
           attribution: 'Ohio leaf-off imagery: OGRIP OSIP III' },
         roads: { type: 'raster', tiles: [ESRI + 'Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}'], tileSize: 256, maxzoom: 19 },
         places: { type: 'raster', tiles: [ESRI + 'Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}'], tileSize: 256, maxzoom: 19 },
-        dem: { type: 'raster-dem', tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 15,
+        dem: { type: 'raster-dem', tiles: [mapUrl('https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png')], tileSize: 256, maxzoom: 15,
           encoding: 'terrarium', attribution: 'Terrain: Mapzen, AWS Open Data' },
         // USGS topo map for the 3D "Topo map" look (public domain, US only, sharp to zoom 16)
         usgs: { type: 'raster', tiles: [IMG.usgs], tileSize: 256, maxzoom: 16, attribution: 'Topo: USGS The National Map' },
       },
-      glyphs: 'https://fonts.openmaptiles.org/{fontstack}/{range}.pbf',
+      glyphs: mapUrl('https://fonts.openmaptiles.org/{fontstack}/{range}.pbf'),
       layers: [
         { id: 'bg', type: 'background', paint: { 'background-color': '#0a0d12' } },
         { id: 'sat', type: 'raster', source: 'sat', paint: { 'raster-fade-duration': 150 } },
@@ -461,7 +463,7 @@
         } catch (e) { DEM.set(key, 'err'); }
       };
       img.onerror = () => DEM.set(key, 'err');
-      img.src = `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${key}.png`;
+      img.src = mapUrl(`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${key}.png`);
       return null;
     }
     if (typeof t === 'string') return null;
@@ -2509,8 +2511,11 @@
     const empty = inner.querySelector('[data-f="empty"]');
     empty.classList.toggle('hidden', drones.length > 0);
     const u = st.usb || {};
+    const hl = st.handhelds && st.handhelds.list || [], ios = A && A.platform === 'ios';   // an iPhone reads no USB receiver
     let es = 'Drones show up here the moment the receiver hears them.';
-    if (!st.demo && u.state !== 'connected') es = u.state === 'no-permission' ? 'Tap Allow on the USB prompt to read the receiver.' : 'Plug the receiver into the phone’s USB-C port.';
+    if (!st.demo && u.state !== 'connected') es = u.state === 'no-permission' ? 'Tap Allow on the USB prompt to read the receiver.'
+      : hl.some(h => h.state === 'approved') ? 'Drones show up here the moment your drone detector hears them.'
+      : ios ? hl.length ? 'Your drone detector isn’t connected.' : 'Add your drone detector in Settings.' : 'Plug the receiver into the phone’s USB-C port.';
     if (!p) es += ' Location is off, so distances are hidden.';
     setF(inner, 'emptysub', esc(es));
     const hero = drones[0] || null, hbox = inner.querySelector('[data-f="hero"]');
@@ -2569,7 +2574,7 @@
       <button class="btn" data-act="follow" data-f="followbtn">${ICON.follow}Follow</button>
       <button class="btn" data-act="view3d">${ICON.cube}3D view</button>
       ${S.rp ? '' : `<button class="btn" data-act="replay" style="grid-column:span 2">${ICON.hist}Replay this flight</button>`}
-      <button class="btn" data-act="gmap" style="grid-column:span 2">${ICON.pin}Open drone in Google Maps</button>
+      <button class="btn" data-act="gmap" style="grid-column:span 2">${ICON.pin}Open drone in ${MAPS}</button>
     </div>
     <div class="meta" data-f="meta"></div>`;
   }
@@ -2644,7 +2649,7 @@
     if (d.altGeo != null) bits.push(`<b>GPS alt</b> ${ft(d.altGeo)} ft`);
     if (d.src) for (const [k, v] of Object.entries(d.src)) {
       const nm = (S.st.detectors || []).find(x => x.id === k);
-      bits.push(`<b>${esc(nm ? nm.name : { board: 'Receiver', rider: 'RIDER', phone: 'Phone', handheld: (hhState() || {}).name || 'Drone detector' }[k] || k)}</b> ${v.rssi != null ? Math.round(v.rssi) + ' dBm, ' : ''}${ago(S.t - v.last)}, ${v.n} msgs`);
+      bits.push(`<b>${esc(nm ? nm.name : k.startsWith('handheld') ? hhName(k.slice(9)) : { board: 'Receiver', rider: 'RIDER', phone: 'Phone' }[k] || k)}</b> ${v.rssi != null ? Math.round(v.rssi) + ' dBm, ' : ''}${ago(S.t - v.last)}, ${v.n} msgs`);
     }
     setF(inner, 'meta', bits.join(' · '));
   }
@@ -2681,7 +2686,7 @@
       <div class="card"><div class="lbl">From you</div><div class="val md" data-f="dist"></div></div>
     </div>
     <div class="card as-card" style="margin-bottom:12px"><div class="lbl">Airspace over the field</div><div class="v" data-f="airspace"></div></div>
-    <div class="actions"><button class="btn" data-act="aptmap" style="grid-column:span 2">${ICON.pin}Open in Google Maps</button></div>
+    <div class="actions"><button class="btn" data-act="aptmap" style="grid-column:span 2">${ICON.pin}Open in ${MAPS}</button></div>
     <div class="meta">FAA airport data. Drone flights near airports may need FAA authorization (LAANC).</div>`;
   }
   function renderApt(p) {
@@ -2712,14 +2717,8 @@
   }
 
   // ------------------------------------------------------------------ status + banner
-  // the Stubby handheld in the header's words (RidService.handheldWord says the same in the notification)
-  function handheldWord(h, t) {
-    if (!h) return null;
-    if (h.state === 'approved') return window.RIDlive && RIDlive.off(h.serial) ? 'Drone detector hidden' : t - (h.lastDrone || 0) < 15 ? 'Drone detector live' : 'Drone detector listening';
-    return { lost: 'Looking for the drone detector…', connecting: 'Connecting to the drone detector…', pairing: 'Pairing with the drone detector…',
-      'no-permission': A && A.platform === 'ios' ? 'Drone detector: allow Bluetooth' : 'Drone detector: allow Nearby devices', 'bluetooth-off': 'Drone detector: turn on Bluetooth', 'location-off': 'Drone detector: turn on Location',
-      'old-app': 'Drone detector: update the app', 'no-bluetooth': 'No Bluetooth' }[h.state] || null;
-  }
+  const hhList = () => ((S.liveSt || S.st || {}).handhelds || {}).list || [];
+  const hhName = key => (hhList().find(h => h.key === key) || {}).name || hhNames[key] || 'Drone detector';
   function renderStatus() {
     const st = S.rp && S.liveSt ? S.liveSt : S.st, u = st.usb || {};
     const nLive = st.drones.filter(isLive).length, nAc = S.settings.aircraft ? (st.aircraft || []).filter(a => !a.ground).length : 0;
@@ -2743,38 +2742,44 @@
     else if (u.state === 'starting') { cls = ''; txt = 'Starting…'; }
     else if (A && A.platform === 'ios') { cls = 'bad'; txt = 'Add your drone detector in Settings'; }   // iPhone: no USB receiver, only the handheld
     else { cls = 'bad'; txt = 'Plug in the receiver'; }
-    const extra = [];   // Bluetooth / Wi-Fi helpers: a Dronetag RIDER and the phone's own radios
-    let extraOk = false;
-    const hh = !st.detectors && st.handheld ? st.handheld : null, hw = handheldWord(hh, st.t);   // the Stubby handheld over Bluetooth
-    if (hw) { extra.push(hw); if (hh.state === 'approved') extraOk = true; }
-    if (hh && hh.state === 'approved' && hh.hb && hh.hb.rx) for (const [k, n] of [['wifi', 'Wi-Fi'], ['bt', 'Bluetooth']]) {   // hand-6, open-12
-      const x = hh.hb.rx[k]; if (x && (x.health === 'fault' || x.health === 'down')) extra.push(`${n} receiver not running`);
-    }
+    // The drone detectors, by Bluetooth or through the cloud (hand-20, words in detectors.js), then a Dronetag RIDER and the phone's own radios
+    const extra = [], alone = !st.demo && (u.state === 'no-device' || !u.state), ios = A && A.platform === 'ios';
+    const dd = !st.detectors && !st.demo && window.RIDmine ? RIDmine.reach() : null;
+    let extraOk = !!(dd && dd.on);   // something besides the USB receiver is listening
+    if (dd) extra.push(alone || /detector/.test(dd.text) ? dd.text : 'Drone detector: ' + dd.text.replace(/^(Connected|Not|None)\b/, w => w.toLowerCase()));
     const rd = !st.detectors && st.rider && st.rider.state !== 'off' ? st.rider : null;   // Dronetag RIDER over Bluetooth
+    const rOk = !!rd && rd.state === 'connected';
     if (rd) {
-      const rOk = rd.state === 'connected';
       extra.push(rOk ? (st.t - (rd.lastData || 0) < 15 ? 'RIDER live' : 'RIDER connected') :
         ({ connecting: 'Connecting to RIDER…', searching: 'Looking for RIDER…', 'no-permission': 'RIDER: allow Nearby devices',
            'bluetooth-off': 'RIDER: turn on Bluetooth', 'no-bluetooth': 'No Bluetooth', 'location-off': 'RIDER: turn on Location' }[rd.state] || 'RIDER ' + rd.state));
       if (rOk) extraOk = true;
     }
-    const ph = !st.detectors && st.phone && st.phone.state !== 'off' ? st.phone : null;   // the phone's own Bluetooth + Wi-Fi
+    const pLive = st.phone && st.t - (st.phone.lastData || 0) < 15;
+    let ph = !st.detectors && st.phone && st.phone.state !== 'off' ? st.phone : null;   // the phone's own Bluetooth + Wi-Fi
+    // Left out while a drone detector is connected: it hears far more, and the line has to fit. An iPhone hears few drones by
+    // itself, so it is named only while it does hear one (rx-14); Settings says what it needs.
+    if (ph && ((dd && dd.on) || (ios && (ph.state !== 'listening' || !pLive)))) ph = null;
     if (ph) {
       const pOk = ph.state === 'listening';
-      extra.push(pOk ? (st.t - (ph.lastData || 0) < 15 ? 'Phone live' : 'Phone scanning') :   // "scanning", not "listening" (Jason 2026-11-18)
+      extra.push(pOk ? (pLive ? 'Phone live' : 'Phone scanning') :   // "scanning", not "listening" (Jason 2026-11-18)
         ({ 'no-nearby': 'Phone: allow Nearby devices', 'no-permission': 'Phone: allow Location', 'location-off': 'Phone: turn on Location',
            'radios-off': 'Phone: turn on Bluetooth or Wi-Fi' }[ph.state] || 'Phone ' + ph.state));
       if (pOk) extraOk = true;
     }
+    const listening = cls === 'ok' || st.demo || extraOk;
     if (extra.length) {
       const eTxt = extra.join(' · ');
-      if (!st.demo && (u.state === 'no-device' || !u.state)) { txt = eTxt; cls = extraOk ? 'ok' : 'warn'; }
+      if (alone) { txt = eTxt; cls = dd && !rOk ? dd.dot : extraOk ? 'ok' : 'warn'; }   // with a drone detector, the dot is about that one
       else txt = txt ? txt + ' · ' + eTxt : eTxt;
     }
-    txt += (txt ? ' · ' : '') + (nLive === 1 ? '1 drone' : nLive + ' drones');
+    // "0 drones" only while something listens: with nothing connected it would read as a clear sky
+    if (nLive || listening) txt += (txt ? ' · ' : '') + (nLive === 1 ? '1 drone' : nLive + ' drones');
     if (nAc) txt += ' · ' + nAc + (nAc === 1 ? ' plane' : ' planes');
     $('#st-dot').className = 'dot ' + cls;
     $('#st-text').textContent = txt;
+    const icons = dd && alone ? dd.icons : '', path = $('#st-path');
+    if (path.was !== icons) path.innerHTML = path.was = icons;
     $('#demo-chip').classList.toggle('hidden', !st.demo);
   }
   let bannerTimer = 0;
@@ -2790,13 +2795,17 @@
 
   // ------------------------------------------------------------------ settings
   const modal = $('#settings');
-  $('#btn-settings').addEventListener('click', () => { syncSettings(); modal.classList.remove('hidden'); hhBack = null; openSet('main'); setBody.scrollTop = 0; haptic(); });
-  // ---------- Settings is a few titled cards; a row opens its own page in the same panel (spec see-26). Back goes to the cards,
-  // where the user left them; the X or a swipe down closes the panel from any page.
+  $('#btn-settings').addEventListener('click', () => { syncSettings(); modal.classList.remove('hidden'); openSet('main'); setBody.scrollTop = 0; haptic(); });
+  // ---------- Settings is a few titled cards; a row opens its own page in the same panel (spec see-26). Back goes to where
+  // it was opened from, and the cards are where the user left them; the X or a swipe down closes the panel from any page.
   const setBody = modal.querySelector('.modal-body');
-  let setPage = 'main', mainTop = 0, hhBack = null;   // hhBack: the drone detector page was opened from "My drone detectors"
+  let setPage = 'main';
+  const setFrom = [];   // the pages behind this one, with where each was scrolled to
   function openSet(page) {
-    if (setPage === 'main') mainTop = setBody.scrollTop;
+    if (page === 'main') setFrom.length = 0; else if (page !== setPage) setFrom.push([setPage, setBody.scrollTop]);
+    showSet(page, 0);
+  }
+  function showSet(page, top) {
     if (document.activeElement && setBody.contains(document.activeElement)) document.activeElement.blur();   // puts the keyboard away
     for (const p of setBody.querySelectorAll('.set-page')) {
       const on = p.dataset.page === page;
@@ -2805,14 +2814,14 @@
     }
     $('#set-back').classList.toggle('hidden', page === 'main');
     setPage = page;
-    setBody.scrollTop = page === 'main' ? mainTop : 0;
+    setBody.scrollTop = top;
+    if (window.RIDmine) RIDmine.tick();
   }
-  function setBack() { const b = setPage === 'hh' && hhBack; hhBack = null; openSet('main'); if (b) b(); }
+  function setBack() { showSet(...(setFrom.pop() || ['main', 0])); }
   $('#set-back').addEventListener('click', () => { setBack(); haptic(); });
   setBody.addEventListener('click', e => {
     const r = e.target.closest('[data-go]'); if (!r) return;
-    hhBack = null; openSet(r.dataset.go); haptic();
-    if (r.dataset.go === 'hh') hhLook();
+    openSet(r.dataset.go); haptic();
     if (r.dataset.go === 'privacy') showPrivacy();
   });
   // The policy is one file, privacy.html, which is also the public page: its words are shown here in the app's own look
@@ -2822,8 +2831,17 @@
       box.innerHTML = new DOMParser().parseFromString(t, 'text/html').querySelector('main').innerHTML;
     }).catch(() => { box.textContent = 'The privacy policy didn’t open. Close Settings and try again.'; });
   }
-  // Opening the drone detector page starts looking for one at once, unless there is a note to read first
-  function hhLook() { const h = hhState(); if (h && A && !h.saved && !h.note && !h.picking && !['approved', 'picking', 'pairing', 'connecting'].includes(h.state)) A.handheldPick(true); }
+  // a tap on the top card: every drone detector and how it is connected (hand-20)
+  if (!new URLSearchParams(location.search).has('live')) $('#brand').addEventListener('click', () => { haptic(); syncSettings(); setBody.scrollTop = 0; if (window.RIDmine) RIDmine.open(); });
+  // detectors.js draws "My drone detectors" and its pages in this panel
+  window.RIDset = {
+    esc, haptic, state: () => S.liveSt || S.st || {},
+    page: () => modal.classList.contains('hidden') ? '' : setPage,
+    open(page) { modal.classList.remove('hidden'); openSet(page); },
+    swap(page) { showSet(page, 0); },   // in place of the page that is open: Back skips that one
+    back: setBack, title(t) { $('#set-title').textContent = t; },
+    hide() { modal.classList.add('hidden'); }, show() { modal.classList.remove('hidden'); },
+  };
   modal.addEventListener('click', e => { if (e.target === modal || e.target.closest('[data-close]')) modal.classList.add('hidden'); });
 
   // ---------- closing a panel by hand: Settings, map imagery, drone detector Wi-Fi, problem report (spec see-25)
@@ -2894,6 +2912,8 @@
   function phoneCaps(p) {
     const c = p && p.caps;
     if (!c || p.state === 'off') return '';
+    const no = A && A.platform === 'ios' && { 'no-nearby': 'allow Bluetooth for Drone Lookout in the iPhone’s Settings', 'radios-off': 'Bluetooth is off', 'no-bluetooth': 'this device has no Bluetooth' }[p.state];
+    if (no) return `<br>Not listening: ${no}.`;
     const r = [];
     if (c.bt) r.push(c.btLr ? 'Bluetooth 4 + 5 long range' : c.bt5 ? 'Bluetooth 4 + 5' : 'Bluetooth 4');
     if (c.wifiBeacon) r.push('Wi-Fi beacons' + (c.wifiEvery > 10 ? ' (every 30 s; turn off Wi-Fi scan throttling in Developer options for every 5 s)' : ' (every 5 s)'));
@@ -2907,14 +2927,14 @@
     const pc = $('#phone-caps'); if (pc) pc.innerHTML = phoneCaps(pst);
     // app 0.2.13 and older have no phone radios: hide the switch there, so these screens can ship before the 0.2.14 app
     $('#set-phone')?.classList.toggle('hidden', !A || !pst);
-    renderHandheld(true);
+    if (window.RIDmine) RIDmine.tick();
     try { if (A && A.updateStatus) renderUpdate(JSON.parse(A.updateStatus())); } catch (e) { }
     const v = A ? A.version() : 'browser preview', lp = A ? A.logsPath() : '';
     $('#upd-ver').textContent = `Version ${v}`;
     $('#set-foot').innerHTML = `${lp ? 'Logs: ' + esc(lp) + '<br>' : ''}Imagery © Esri, Maxar, Earthstar Geographics · Terrain: Mapzen / AWS · Aircraft: adsb.lol`;
   }
   // ------------------------------------------------------------------ maps with no signal (spec use-maps-with-no-signal.md)
-  // Native side: OfflineMaps.kt keeps the saved areas and answers the map's topo, terrain and font requests from them.
+  // Native side: OfflineMaps.kt (iPhone: OfflineMaps.swift) keeps the saved areas and answers the map's topo, terrain and font requests from them.
   S.offline = false;
   function offlineSt() { const st = S.liveSt || S.st || {}; return st.offline || null; }
   function inSaved(lng, lat) {
@@ -2978,198 +2998,6 @@
     if (g) { const a = find(g.dataset.areaGo); if (a && S.mapReady) { modal.classList.add('hidden'); map.fitBounds([[a.bbox[0], a.bbox[1]], [a.bbox[2], a.bbox[3]]], { padding: 30, duration: 800 }); } }
     if (rn) { const a = find(rn.dataset.areaRen); const nm = a && prompt('Rename this area', a.name); if (nm) { A.offlineRename(a.id, nm); areasSig = ''; } }
     if (dl) { const a = find(dl.dataset.areaDel); if (a && confirm(`Delete "${a.name}"? Its saved map can't be used with no data any more.`)) { A.offlineDelete(a.id); areasSig = ''; } }
-    haptic();
-  });
-  // ---------- the Stubby handheld over Bluetooth (spec hand-14, hand-17, hand-18; firmware/s3_main/PHONE_LINK.md)
-  // Not paired: "Add a handheld" lists the ones in range; the user presses the handheld's pair button (a 60 s pairing window)
-  // and taps it. Paired: its state, battery, receivers, a few of its settings, Find it and Forget.
-  const hhCard = $('#hh-card');
-  let hhSig = '', hhHold = 0;   // re-draw only when something shown changes, and not while a slider is held
-  const addWords = () => $('#row-mine').classList.contains('hidden') ? 'Add a drone detector' : 'Pair with this phone';   // signed in, "add" is for the account's list
-  function hhState() { const st = S.liveSt || S.st || {}; return st.handheld || null; }
-  const HH_SET = [['led_pct', 'Light brightness', 'Dim', 'Bright'], ['buzzer_pct', 'Buzzer loudness', 'Quiet', 'Loud']];
-  const signedIn = () => $('#row-mine').dataset.signedIn === '1';   // cloud.js sets it
-  let hhFiles = false, hhTaps = 0, hhTapAt = 0;   // five taps on "Software" show "Install an update file" (hupdate-10)
-  // "My drone detectors" (detectors.js) lists the one paired with this phone first and opens this page for it (manage-4)
-  window.RIDhh = {
-    has: () => !!hhState(),
-    line() {
-      const h = hhState(); if (!h || !(h.saved || h.state === 'approved')) return null;
-      const bat = (h.hb || {}).bat || {};
-      return { name: h.name || 'Drone detector', serial: h.serial || '',
-        sub: h.state === 'approved' ? 'Connected to this phone' + (bat.pct != null ? ` · battery ${bat.pct}%` : '') : 'Paired with this phone · not connected' };
-    },
-    summary() { const l = window.RIDhh.line(); return l ? `${l.name} · ${l.sub}` : ''; },
-    open(back) { modal.classList.remove('hidden'); openSet('hh'); hhBack = back || null; renderHandheld(true); hhLook(); },
-  };
-  function renderHandheld(force) {
-    const h = hhState(), t = (S.liveSt || S.st || {}).t || 0;
-    $('#row-hh').classList.toggle('hidden', !h || signedIn());
-    if (signedIn()) $('#mine-sub').textContent = window.RIDhh.summary() || $('#mine-sub').dataset.none;
-    if (!h) { if (setPage === 'hh') openSet('main'); return; }
-    const hb = h.hb || {}, bat = hb.bat || {}, paired = h.saved || h.state === 'approved';
-    $('#hh-name').textContent = paired ? h.name || 'Drone detector' : addWords();
-    $('#hh-sub').textContent = paired ? (handheldWord(h, t) || 'Not connected') + (h.state === 'approved' && bat.pct != null ? ` · battery ${bat.pct}%` : '') : 'Not paired';
-    if (!force && Date.now() < hhHold) return;
-    const rx = hb.rx || {}, set = h.settings || {}, ack = h.lastAck;
-    const HH_NAMES = { led_pct: 'Light brightness', buzzer_pct: 'Buzzer loudness', beep_new: 'Beep on a new drone' };
-    const refused = ack && ack.cmd === 'settings.set' && ack.ok === false && t - (ack._t || 0) < 15
-      ? String(ack.msg || ack.err).replace(/^(\w+):/, (m, k) => (HH_NAMES[k] || k) + ' must be') : '';   // cloud-9: "the app says so"
-    const found = h.found || [];
-    const sig = JSON.stringify([addWords(), h.state, h.saved, h.name, h.note, h.picking, h.pairingOpen, found.map(f => [f.addr, f.name, f.window, Math.round(f.rssi / 6)]),
-      h.serial, h.fw && h.fw.s3, bat.pct, bat.charging, rx.wifi && rx.wifi.health, rx.bt && rx.bt.health, set, refused, t - (h.lastDrone || 0) < 15, h.update, hhFiles, signedIn() && !!window.RIDmine && RIDmine.has(h.serial)]);
-    if (!force && sig === hhSig) return;
-    hhSig = sig;
-    let html = '';
-    if (!h.saved && h.state !== 'approved') {
-      html += `<div class="hh-top"><div class="set-name">Not paired</div><div class="set-sub">The drone detector hears drones and sends them to this phone over Bluetooth. No cell signal needed.</div>`;
-      if (h.picking || ['picking', 'pairing', 'connecting'].includes(h.state)) {
-        html += `<div class="set-sub" style="margin-top:8px">Press the pair button on the drone detector once (its light flashes blue), then tap it below.</div><div class="hh-list">`;
-        html += found.length ? found.map(f => `<button class="hh-row" data-hh-pick="${esc(f.addr)}"><b>${esc(f.name)}</b><span class="${f.window ? 'hh-ready' : ''}">${
-          h.state === 'pairing' || h.state === 'connecting' ? 'Pairing…' : f.window ? 'Ready to pair' : f.window === false ? 'Press its pair button' : bars(f.rssi)}</span></button>`).join('')
-          : `<div class="set-sub">Looking for drone detectors…</div>`;
-        html += `</div>`;
-      }
-      if (h.note) html += `<div class="hh-note">${esc(h.note)}</div>`;
-      html += `</div><div class="set-buttons">${h.picking || h.state === 'picking' ? '<button class="btn" data-hh="stop">Cancel</button>' : `<button class="btn primary" data-hh="add">${addWords()}</button>`}</div>`;
-    } else {
-      const word = handheldWord(h, t) || 'Not connected';
-      const parts = [];
-      if (h.state === 'approved') {
-        if (bat.pct != null) parts.push(`Battery ${bat.pct}%${bat.charging ? ', charging' : ''}`);
-        const rxw = [['wifi', 'Wi-Fi'], ['bt', 'Bluetooth']].map(([k, n]) => { const x = rx[k]; if (!x) return '';
-          return x.health === 'fault' || x.health === 'down' ? `<span class="hh-bad">${n} receiver not running${x.faults && x.faults.length ? ' (' + esc(x.faults.join(', ')) + ')' : ''}</span>` : `${n} receiver ${x.health === 'ok' ? 'OK' : x.health === 'unknown' ? 'not reported yet' : esc(x.health)}`; }).filter(Boolean);
-        if (rxw.length) parts.push(rxw.join(' · '));
-      }
-      if (h.serial) parts.push(`Serial ${esc(h.serial)}`);
-      html += `<div class="hh-top"><div class="set-name">${esc(h.name || 'Drone detector')}</div><div class="hh-ok">${esc(word)}${parts.length ? '<br>' + parts.join('<br>') : ''}</div>`;
-      if (h.note) html += `<div class="hh-note">${esc(h.note)}</div>`;
-      html += `</div>`;
-      if (h.state === 'approved' && set) {
-        for (const [k, n, lo, hi] of HH_SET) if (set[k] != null)
-          html += `<div class="hh-set"><div class="set-name">${n}</div><div class="slider-row"><span>${lo}</span><input type="range" min="0" max="100" step="5" value="${+set[k]}" data-hh-set="${k}"><span>${hi}</span></div></div>`;
-        if (set.beep_new != null) html += `<label class="set"><div><div class="set-name">Beep on a new drone</div><div class="set-sub">The drone detector beeps when no phone is connected</div></div><input type="checkbox" data-hh-bool="beep_new"${set.beep_new ? ' checked' : ''}><span class="sw"></span></label>`;
-        if (refused) html += `<div class="hh-note">The drone detector didn't take that change: ${esc(refused)}. It kept its old setting.</div>`;
-      }
-      if (h.state === 'approved') html += `<div class="set-buttons"><button class="btn" data-hh="wifi">Wi-Fi</button><button class="btn" data-hh="beep">Find it (beep)</button></div>`;
-      // hupdate-10: "Software" shows the version and an update's progress. Updates are meant to come over the air (open-46);
-      // until then a test update file can be sent from here, after five taps on "Software".
-      const u = h.update || { state: 'none' }, ui = u.info || {};
-      if (h.state === 'approved' || u.state !== 'none') {
-        const what = ui.part ? `${esc(ui.part)} software ${esc(ui.version)} · ${(ui.size / 1048576).toFixed(1)} MB` : '';
-        const line = { ready: `Ready to install: ${what}`, starting: 'Starting the update…', sending: `Sending the update: ${u.pct}%`,
-          waiting: `Waiting for the drone detector to come back (${u.pct}% sent; it carries on where it stopped)`, verifying: 'The drone detector is checking the update…',
-          waiting_idle: 'The update installs once no drone has been heard for 60 s.', installing: 'Installing: the drone detector restarts in a moment.',
-          done: `Update finished. The drone detector runs software ${esc(h.fw && h.fw.s3 || '?')}.` }[u.state] || (h.fw && h.fw.s3 ? `Version ${esc(h.fw.s3)}` : '');
-        const btns = u.state === 'ready' ? '<button class="btn" data-hh="upd-cancel">Cancel</button><button class="btn primary" data-hh="upd-go">Install</button>'
-          : ['starting', 'sending', 'waiting'].includes(u.state) ? '<button class="btn" data-hh="upd-cancel">Stop the update</button>'
-          : ['verifying', 'waiting_idle', 'installing'].includes(u.state) || !hhFiles ? '' : '<button class="btn" data-hh="upd-pick">Install an update file</button>';
-        html += `<div class="hh-set"><div class="set-name" data-hh="sw">Software</div>${line ? `<div class="hh-ok">${line}</div>` : ''}${u.state === 'failed' ? `<div class="hh-note">${esc(u.error || 'The update failed.')}</div>` : ''}` +
-          (btns ? `<div class="set-buttons" style="margin:10px 0 2px">${btns}</div>` : '') + '</div>';
-      }
-      if (signedIn() && window.RIDmine && RIDmine.has(h.serial))
-        html += `<button class="set go" data-hh="acct"><div><div class="set-name">In your account</div><div class="set-sub">What it heard with no phone near it${$('#row-mine').dataset.viewer ? '' : ', its name, removing it'}</div></div><svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`;
-      html += `<div class="set-buttons"><button class="btn" data-hh="forget">Forget this drone detector</button></div>`;
-    }
-    hhCard.innerHTML = html;
-  }
-  const bars = r => r > -60 ? 'Strong signal' : r > -75 ? 'Good signal' : 'Weak signal';
-  hhCard.addEventListener('click', e => {
-    const p = e.target.closest('[data-hh-pick]'); if (p && A) { A.handheldConnect(p.dataset.hhPick); haptic(); return; }
-    const b = e.target.closest('[data-hh]'); if (!b) return;
-    const a = b.dataset.hh;
-    if (a === 'sw') { const n = Date.now(); hhTaps = n - hhTapAt < 1500 ? hhTaps + 1 : 1; hhTapAt = n; if (hhTaps >= 5 && !hhFiles) { hhFiles = true; renderHandheld(true); } return; }
-    if (a === 'acct') { const h = hhState(); if (h && window.RIDmine) { RIDmine.openOne(h.serial); haptic(); } return; }
-    if (!A) return;
-    if (a === 'add') A.handheldPick(true);
-    else if (a === 'stop') A.handheldPick(false);
-    else if (a === 'beep') A.handheldCmd(JSON.stringify({ cmd: 'beep', ms: 1000 }));
-    else if (a === 'wifi') openWifi();
-    else if (a === 'upd-pick') A.hhUpdatePick();
-    else if (a === 'upd-go') A.hhUpdateStart();
-    else if (a === 'upd-cancel') A.hhUpdateCancel();
-    else if (a === 'forget') { if (!confirm('Forget this drone detector? To use it again, press its pair button and add it again.')) return; A.handheldForget(); }
-    haptic();
-  });
-  hhCard.addEventListener('pointerdown', e => { if (e.target.closest('input[type=range]')) hhHold = Date.now() + 60000; });
-  // hand-21: the light follows the brightness slider while it moves. The handheld saves every setting to its flash,
-  // so the moves go at most one per 200 ms (the light itself updates every 100 ms), and the final value on release.
-  const HH_LIVE_MS = 200;
-  let hhLiveT = 0, hhLiveTimer = 0;
-  const hhSetCmd = (k, v) => A.handheldCmd(JSON.stringify({ cmd: 'settings.set', settings: { [k]: v } }));
-  hhCard.addEventListener('input', e => {
-    const r = e.target.closest('[data-hh-set="led_pct"]'); if (!r || !A) return;
-    hhHold = Date.now() + 60000;
-    clearTimeout(hhLiveTimer);
-    const go = () => { hhLiveT = Date.now(); hhSetCmd('led_pct', +r.value); };
-    const wait = hhLiveT + HH_LIVE_MS - Date.now();
-    if (wait <= 0) go(); else hhLiveTimer = setTimeout(go, wait);
-  });
-  hhCard.addEventListener('change', e => {
-    const r = e.target.closest('[data-hh-set]'), c = e.target.closest('[data-hh-bool]');
-    hhHold = Date.now() + 1500;   // give the handheld a moment to answer before re-drawing
-    if (r && A) {
-      const k = r.dataset.hhSet, v = +r.value;
-      if (k === 'led_pct') clearTimeout(hhLiveTimer);
-      hhSetCmd(k, v);
-      // a short beep at the new loudness once the slider is let go; the handheld runs commands in order, so the
-      // setting is in place before the beep plays. At 0 % it stays silent, as the buzzer is off.
-      if (k === 'buzzer_pct' && v > 0) A.handheldCmd(JSON.stringify({ cmd: 'beep', ms: 300 }));
-    }
-    if (c && A) hhSetCmd(c.dataset.hhBool, c.checked);
-    e.stopPropagation();
-  });
-  // ---------- the handheld's Wi-Fi screen (spec wifi-1..6). HandheldWifi.kt runs Espressif's provisioning over Bluetooth;
-  // the password typed here goes straight to the handheld over the paired link and is not kept.
-  const wifiModal = $('#hh-wifi'), wifiBody = $('#wifi-body');
-  let wifiPick = null, wifiSig = '';
-  const LOCK = '<svg class="lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2" fill="currentColor"/><path d="M8 11V8a4 4 0 0 1 8 0v3" stroke="currentColor" stroke-width="2" fill="none"/></svg>';
-  function openWifi() { wifiPick = null; wifiSig = ''; if (A && A.wifiOpen) A.wifiOpen(); wifiModal.classList.remove('hidden'); renderWifi(); }
-  function closeWifi() { wifiModal.classList.add('hidden'); if (A && A.wifiClose) A.wifiClose(); }
-  wifiModal.addEventListener('click', e => { if (e.target === wifiModal || e.target.closest('[data-close]')) closeWifi(); });
-  function renderWifi() {
-    if (wifiModal.classList.contains('hidden')) return;
-    const h = hhState() || {}, w = h.wifi || {}, saved = (h.wifiList && h.wifiList.saved) || [], conn = h.wifiList && h.wifiList.connected;
-    const sig = JSON.stringify([w.state, w.error, w.result, w.joining, (w.networks || []).map(n => [n.ssid, Math.round(n.rssi / 8), n.lock]), saved.map(x => x.ssid), conn, wifiPick]);
-    if (sig === wifiSig) return;
-    if (document.activeElement && document.activeElement.id === 'wifi-pw') return;   // never wipe a password being typed
-    wifiSig = sig;
-    let html = '';
-    const msg = { opening: "Opening the drone detector's Wi-Fi setup…", scanning: 'Looking for networks the drone detector can hear…' }[w.state];
-    if (msg) html += `<div class="wifi-msg">${msg}</div>`;
-    if (w.state === 'error') html += `<div class="wifi-msg bad">${esc(w.error || 'Something went wrong.')}</div>`;
-    if (w.state === 'joining') html += `<div class="wifi-msg">Joining ${esc(w.joining || '')}…</div>`;
-    if (w.state === 'done' && w.result) html += `<div class="wifi-msg ${/^Connected/.test(w.result) ? 'good' : 'bad'}">${esc(w.result)}</div>`;
-    if (saved.length) {
-      html += `<div class="sh-section">Saved on the drone detector</div><div class="hh-list">` + saved.map(x =>
-        `<div class="hh-row"><b>${esc(x.ssid)}</b><span>${x.ssid === conn ? 'Connected · ' : ''}<button class="btn" style="height:32px;padding:0 12px;font-size:13px" data-wifi-forget="${esc(x.ssid)}">Forget this network</button></span></div>`).join('') + '</div>';
-    }
-    const nets = w.networks || [];
-    if (wifiPick) {
-      const n = nets.find(x => x.ssid === wifiPick) || { ssid: wifiPick, lock: true };
-      html += `<div class="sh-section">${esc(n.ssid)}</div>` + (n.lock ? `<input id="wifi-pw" class="wifi-pw" type="password" placeholder="Wi-Fi password" autocomplete="off" autocapitalize="off" spellcheck="false">` : '<div class="set-sub">Open network: no password.</div>') +
-        `<div class="set-buttons"><button class="btn" data-wifi="back">Back</button><button class="btn primary" data-wifi="join">Join</button></div>`;
-    } else if (w.state === 'list' || w.state === 'done' || nets.length) {
-      html += `<div class="sh-section">Networks the drone detector hears</div><div class="hh-list">` +
-        (nets.length ? nets.map(n => `<button class="hh-row" data-wifi-pick="${esc(n.ssid)}"><b>${n.lock ? LOCK : ''}${esc(n.ssid)}</b><span>${bars(n.rssi)}</span></button>`).join('')
-          : '<div class="set-sub">No 2.4 GHz networks in reach of the drone detector.</div>') + '</div>' +
-        `<div class="set-buttons"><button class="btn" data-wifi="rescan">Look again</button></div>`;
-    } else if (w.state === 'error' || w.state === 'idle') html += `<div class="set-buttons"><button class="btn" data-wifi="retry">Try again</button></div>`;
-    wifiBody.innerHTML = html;
-    if (wifiPick) setTimeout(() => $('#wifi-pw')?.focus(), 50);
-  }
-  wifiBody.addEventListener('click', e => {
-    const p = e.target.closest('[data-wifi-pick]'), f = e.target.closest('[data-wifi-forget]'), b = e.target.closest('[data-wifi]');
-    if (p) { wifiPick = p.dataset.wifiPick; renderWifi(); }
-    else if (f) { if (confirm(`Forget ${f.dataset.wifiForget} on the drone detector?`)) A.handheldCmd(JSON.stringify({ cmd: 'wifi.forget', ssid: f.dataset.wifiForget })); setTimeout(() => A.handheldCmd(JSON.stringify({ cmd: 'wifi.list' })), 600); }
-    else if (b) {
-      const a = b.dataset.wifi;
-      if (a === 'back') wifiPick = null;
-      else if (a === 'rescan') A.wifiRescan();
-      else if (a === 'retry') A.wifiOpen();
-      else if (a === 'join') { const pw = $('#wifi-pw'); A.wifiJoin(wifiPick, pw ? pw.value : ''); if (pw) pw.value = ''; wifiPick = null; document.activeElement && document.activeElement.blur(); }
-      wifiSig = ''; renderWifi();
-    }
     haptic();
   });
   modal.addEventListener('change', e => {
@@ -3388,17 +3216,20 @@
   const cloudOn = () => !!window.RIDmine && RIDmine.ready();
   const mineList = () => cloudOn() ? RIDmine.list() : [];
 
-  // Names of the drone detectors paired with this phone, kept so their saved flights keep a name after "Forget"
+  // Names of the drone detectors paired with this phone, kept so their saved flights keep a name after "Delete"
   let hhNames = store.get('hhNames') || {};
-  function noteName(h) { if (h && h.serial && h.name && hhNames[h.serial] !== h.name) { hhNames = { ...hhNames, [h.serial]: h.name }; store.set('hhNames', hhNames); pastDirty(); } }
+  function noteNames(list) {
+    const more = {};
+    for (const h of list) if (h.serial && h.name && hhNames[h.serial] !== h.name) more[h.serial] = h.name;
+    if (Object.keys(more).length) { hhNames = { ...hhNames, ...more }; store.set('hhNames', hhNames); pastDirty(); }
+  }
   function heardName(k) {
     const d = mineList().find(x => x.serial === k); if (d) return d.name;
     for (const c of RPD.cloud.values()) { const f = c.flights.find(x => x.by[0] === k); if (f) return f.name; }
     return hhNames[k] || { usb: 'USB receiver', board: 'USB receiver', rider: 'RIDER', phone: 'This phone' }[k] || k;
   }
-  function pastSources() {   // key -> name: the paired one, the account's, then whatever else heard a saved flight
-    const keys = new Set(), l = window.RIDhh.line();
-    if (l && l.serial) keys.add(l.serial);
+  function pastSources() {   // key -> name: the paired ones, the account's, then whatever else heard a saved flight
+    const keys = new Set(hhList().map(h => h.serial).filter(Boolean));
     for (const d of mineList()) keys.add(d.serial);
     for (const x of RPD.days || []) for (const f of x.flights || []) for (const k of f.by) keys.add(k);
     for (const c of RPD.cloud.values()) for (const f of c.flights) keys.add(f.by[0]);
@@ -3506,7 +3337,9 @@
     if (!A && !cloudOn()) return '';   // the web page: only the demo flights
     const who = pastSources();
     return `<div class="seg past-days" role="radiogroup" aria-label="How far back">${PAST_DAYS.map(([n, w]) => `<button data-past="${n}" role="radio" aria-checked="${n === RPF.days}"${n === RPF.days ? ' class="on"' : ''}>${w}</button>`).join('')}</div>` +
-      (who.length < 2 && !RPF.by ? '' : `<div class="past-by" role="radiogroup" aria-label="Heard by">${[['', 'All']].concat(who).map(([k, w]) => `<button data-past-by="${esc(k)}" role="radio" aria-checked="${k === RPF.by}"${k === RPF.by ? ' class="on"' : ''}>${esc(w)}</button>`).join('')}</div>`);
+      (who.length < 2 && !RPF.by ? '' : who.length > 6   // one pick list instead of a wall of buttons
+        ? `<select class="past-who" data-past-who aria-label="Heard by">${[['', 'All drone detectors']].concat(who).map(([k, w]) => `<option value="${esc(k)}"${k === RPF.by ? ' selected' : ''}>${esc(w)}</option>`).join('')}</select>`
+        : `<div class="past-by" role="radiogroup" aria-label="Heard by">${[['', 'All']].concat(who).map(([k, w]) => `<button data-past-by="${esc(k)}" role="radio" aria-checked="${k === RPF.by}"${k === RPF.by ? ' class="on"' : ''}>${esc(w)}</button>`).join('')}</div>`);
   }
   function rpList() {
     if (S.view !== 'flights') return;
@@ -3693,6 +3526,7 @@
   });
   const endScrub = e => { if (S.rp && e.target.classList && e.target.classList.contains('rp-range')) { S.rp.scrub = false; S.rp.wall = performance.now(); } };
   inner.addEventListener('change', endScrub);
+  inner.addEventListener('change', e => { if (e.target.matches('[data-past-who]')) { pastPick({ by: e.target.value }); haptic(); } });
   inner.addEventListener('pointerup', endScrub, true);
   inner.addEventListener('touchend', endScrub, true);
   // detectors.js opens the list for one drone detector; cloud.js empties it on signing out
@@ -3707,10 +3541,10 @@
       if (S.rp) {   // replaying: keep the live picture for when the replay ends; the replay draws the map and card
         S.liveSt = st; assignColors(st.drones);
         if (st.settings) { const lab = S.settings.labels; Object.assign(S.settings, st.settings); if (lab !== S.settings.labels) applyLabels(); }
-        renderStatus(); if (!modal.classList.contains('hidden')) renderHandheld(); return;
+        renderStatus(); if (window.RIDmine) RIDmine.tick(); return;
       }
       S.st = st; S.t = st.t;
-      noteName(st.handheld);
+      noteNames(hhList());
       assignColors(st.drones);
       if (st.settings) {
         const lab = S.settings.labels;
@@ -3718,8 +3552,7 @@
         if (lab !== S.settings.labels) applyLabels();
       }
       renderStatus(); renderOffline();
-      if (!modal.classList.contains('hidden')) renderHandheld();
-      renderWifi();
+      if (window.RIDmine) RIDmine.tick();
       if (S.mapReady) { renderMap(); firstFit(); followCam(); }
       renderSheet();
       if (!WIND.at && !WIND.asked && (me() || S.mapReady)) { WIND.asked = true; loadWind(); }
@@ -3745,6 +3578,7 @@
     },
     select(id) { if (S.rp) stopReplay(true); select('drone', id, true); },
     back() {
+      if (window.RIDmine && RIDmine.closeWifi()) return true;
       if (!modal.classList.contains('hidden')) { if (setPage !== 'main') setBack(); else modal.classList.add('hidden'); return true; }
       if (!imgModal.classList.contains('hidden')) { imgModal.classList.add('hidden'); return true; }
       if (!repModal.classList.contains('hidden')) { repModal.classList.add('hidden'); return true; }

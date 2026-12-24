@@ -11,7 +11,7 @@
     : host.endsWith('.github.io') ? null : CLOUD;         // the public web page replays made-up drones and has no account
   if (!cfg) return;
 
-  const POLL_S = 4, KEEP_S = 1800, ROUTINE_MS = 10000;
+  const POLL_S = 4, KEEP_S = 1800, ROUTINE_MS = 10000, OFFLINE_MS = 30000;
   const A = window.Android || null;
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const store = {
@@ -70,12 +70,12 @@
   }
   /** Nothing of an account stays behind: signed out, or no longer in it. */
   function clear() {
-    screens.forget(); people.forget(); if (window.RIDpast) RIDpast.forget();
+    RIDmine.forget(); people.forget(); if (window.RIDpast) RIDpast.forget();
     for (const s of RIDlive.list()) RIDlive.set(s, true);   // there is no list any more to switch one back on in
-    me = null; plan = null; drones = new Map(); since = 0; seq++;
+    me = null; plan = null; drones = new Map(); since = 0; seq++; plans.changed();
   }
   function forget() {
-    clear();
+    clear(); plans.forget();
     acct = null; due = true; store.set(null); Object.assign(ui, { step: 'email', err: '', ok: '', session: '' }); leaving.forget();
   }
   async function signOut() {
@@ -95,8 +95,16 @@
   }
 
   // ------------------------------------------------------------------ the app API (tRPC over plain HTTP)
-  const ask = async (path, input) => answer(await fetch(`${cfg.api}/trpc/${path}${input ? '?input=' + encodeURIComponent(JSON.stringify(input)) : ''}`,
-    { headers: { authorization: await token() }, signal: AbortSignal.timeout(ROUTINE_MS), cache: 'no-store' }));
+  let missed = 0;   // since when the cloud hasn't answered
+  const offline = () => !!missed && Date.now() - missed > OFFLINE_MS;
+  async function ask(path, input) {
+    try {
+      const r = await answer(await fetch(`${cfg.api}/trpc/${path}${input ? '?input=' + encodeURIComponent(JSON.stringify(input)) : ''}`,
+        { headers: { authorization: await token() }, signal: AbortSignal.timeout(ROUTINE_MS), cache: 'no-store' }));
+      missed = 0;
+      return r;
+    } catch (e) { if (!e.type || /^HTTP|^INTERNAL/.test(e.type)) missed = missed || Date.now(); throw e; }
+  }
   const tell = async (path, input) => answer(await fetch(`${cfg.api}/trpc/${path}`,   // anything that changes something
     { method: 'POST', headers: { authorization: await token(), 'content-type': 'application/json' }, body: JSON.stringify(input), signal: AbortSignal.timeout(2 * ROUTINE_MS) }));
   async function answer(r) {
@@ -171,16 +179,15 @@
     if (me && me.account !== now.account) clear();   // they joined another account, or were taken out of this one
     me = now; plan = now.plan ? 'yes' : 'no'; due = false;
     if (acct.role !== now.role) { acct.role = now.role; store.set(acct); }
-    people.changed(); screens.changed(); render();
+    people.changed(); plans.changed(); RIDmine.changed(); render();
   }
   const canChange = () => !acct || acct.role !== 'viewer';
   const people = RIDpeople({ ask, tell, me: () => me, look, esc });   // who is in the account (people.js)
+  const plans = RIDplan({ me: () => me, esc });   // the cloud plan: choose, pay, turn off (plan.js)
   const leaving = RIDdeleteAccount({ ask, tell, email: () => acct && acct.email, esc,   // "Delete my account" (delete-account.js)
     gone() { const refresh = acct.refresh; forget(); Object.assign(ui, { email: '', ok: 'Your account is deleted.' }); render(); cognito('RevokeToken', { Token: refresh }).catch(() => { }); } });
-  const screens = RIDdetectors({ ask, tell, signedIn: () => !!acct, hasPlan: () => plan !== 'no', canChange, look, esc, dist });   // "My drone detectors" (detectors.js)
-  window.RIDmine = screens;   // the paired drone detector's page links to its account page (app.js)
-  const phoneBack = RID.back;
-  RID.back = () => screens.back() || phoneBack();
+  RIDmine.cloud({ ask, tell, signedIn: () => !!acct, hasPlan: () => plan !== 'no', offline, canChange, look, choosePlan: () => me && plans.canPay() ? plans.open : null,   // "My drone detectors" (detectors.js)
+    signIn(then) { document.querySelector('#settings [data-go="account"]').click(); after = then; } });
 
   const show = RID.onState;
   RID.onState = st => show(st && st.drones && drones.size ? add(st) : st);
@@ -201,20 +208,16 @@
   }
   setInterval(poll, POLL_S * 1000);
   setInterval(() => { due = true; }, 60000);   // a plan that has started, another role, someone who has added them
-  document.addEventListener('visibilitychange', poll);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) missed = 0; poll(); });   // back in the app: a fresh try before it says there is no signal
 
   // ------------------------------------------------------------------ Settings › Account
   const card = document.createElement('div');
   card.className = 'set-card'; card.id = 'account';
-  document.querySelector('#settings [data-page="account"]').append(card, people.card, leaving.card);
-  const accountCard = document.getElementById('grp-account'), mineRow = document.getElementById('row-mine');   // on the first page of Settings
-  accountCard.classList.remove('hidden');   // "My drone detectors" shows once signed in, in place of the paired one's row (render)
-  let toMine = false;   // signing in from the "My drone detectors" row goes on to the list
-  accountCard.addEventListener('click', () => { toMine = false; leaving.forget(); if (acct) { due = true; poll(); people.load(); } });
-  mineRow.addEventListener('click', () => {
-    if (acct) return screens.open();
-    document.querySelector('#settings [data-go="account"]').click(); toMine = true;
-  });
+  document.querySelector('#settings [data-page="account"]').append(card, plans.card, people.card, leaving.card);
+  const accountCard = document.getElementById('grp-account');   // on the first page of Settings
+  accountCard.classList.remove('hidden');
+  let after = null;   // signing in from a drone detector's page goes back to it
+  accountCard.addEventListener('click', () => { after = null; leaving.forget(); if (acct) { due = true; poll(); people.load(); } });
   const WORDS = {
     CodeMismatchException: 'That code isn’t right. Check the email and try again.',
     NotAuthorizedException: 'That code isn’t right. Check the email and try again.',
@@ -229,13 +232,9 @@
     const off = ui.busy ? ' disabled' : '', err = ui.err ? `<div class="set-sub" role="alert" style="margin-top:8px;color:var(--bad,#ef4444)">${esc(ui.err)}</div>` : ui.ok ? `<div class="hh-ok" role="status">${esc(ui.ok)}</div>` : '';
     document.getElementById('acct-name').textContent = acct ? acct.email : 'Sign in';
     document.getElementById('acct-sub').textContent = acct ? (me && (me.invites || []).length ? 'You have been added to an account' : 'Signed in') : 'See your drone detectors anywhere';
-    mineRow.classList.toggle('hidden', !acct); mineRow.dataset.signedIn = acct ? '1' : ''; mineRow.dataset.viewer = canChange() ? '' : '1';
-    const mine = document.getElementById('mine-sub');
-    mine.dataset.none = canChange() ? 'See them from anywhere, or add one' : 'See them from anywhere';   // while none is paired with this phone (app.js too)
-    mine.textContent = acct ? (window.RIDhh && RIDhh.summary()) || mine.dataset.none : 'Sign in to see them from anywhere';
     if (acct) {
       card.innerHTML = `<div class="set-key"><div class="set-name">${esc(acct.email)}</div><div class="set-sub">${
-        plan === 'no' ? 'This account has no cloud plan. Everything else in the app works without one.' : 'The map also shows what your drone detectors hear, wherever they are.'
+        plan === 'no' ? 'Signed in' : 'The map also shows what your drone detectors hear, wherever they are.'
       }</div><div class="set-buttons"><button class="btn" data-acct="out">Sign out</button></div></div>`;
     } else if (ui.step === 'email') {
       card.innerHTML = `<form class="set-key"><div class="set-name">Sign in</div><div class="set-sub">See what your drone detectors hear from anywhere. We email you a code, so there is no password.</div>
@@ -262,9 +261,9 @@
     } else {
       const code = String(f.get('code')).replace(/\D/g, '');
       run(async () => { await useCode(code); ui.step = 'email'; plan = null; due = true; leaving.forget();
-        if (!toMine) return poll();
-        toMine = false; await look().catch(() => { });
-        if (!me || !(me.invites || []).length) screens.open();   // someone has added them: that question comes first, on this page
+        if (!after) return poll();
+        const then = after; after = null; await look().catch(() => { });
+        if (!me || !(me.invites || []).length) then();   // someone has added them: that question comes first, on this page
       });
     }
   });

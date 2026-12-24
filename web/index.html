@@ -50,7 +50,7 @@
     <div class="logo"><img src="img/shield-mark.png" alt=""></div>
     <div class="brand-text">
       <div class="brand-name">Drone <span class="acc">Lookout</span></div>
-      <div class="brand-status"><span class="dot" id="st-dot"></span><span id="st-text">Starting…</span></div>
+      <div class="brand-status"><span class="dot" id="st-dot"></span><span class="st-path" id="st-path"></span><span id="st-text">Starting…</span></div>
     </div>
     <span class="chip demo hidden" id="demo-chip">DEMO</span>
   </div>
@@ -113,10 +113,8 @@
       <section class="set-card grp hidden" id="grp-account"><h3 class="grp-h"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c.8-3.8 3.7-6 7.5-6s6.700 2.200 7.500 6"/></svg>Account</h3>
         <button class="set go" data-go="account"><div><div class="set-name" id="acct-name">Sign in</div><div class="set-sub" id="acct-sub">See your drone detectors anywhere</div></div><svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </section>
-      <section class="set-card grp"><h3 class="grp-h"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1.600" fill="currentColor"/><path d="M8.500 15.500a5 5 0 0 1 0-7M15.500 8.500a5 5 0 0 1 0 7M5.300 18.700a9.500 9.500 0 0 1 0-13.400M18.700 5.300a9.500 9.500 0 0 1 0 13.400"/></svg>Drone detector</h3>
-        <button class="set go hidden" id="row-mine"><div><div class="set-name">My drone detectors</div><div class="set-sub" id="mine-sub">Sign in to see them from anywhere</div></div><svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-        <button class="set go hidden" id="row-hh" data-go="hh"><div><div class="set-name" id="hh-name">Add a drone detector</div><div class="set-sub" id="hh-sub">Not paired</div></div><svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-        <button class="set go" id="row-receiver" data-go="receiver"><div><div class="set-name">Receiver</div><div class="set-sub">USB receiver and phone radios</div></div><svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <section class="set-card grp"><h3 class="grp-h"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1.600" fill="currentColor"/><path d="M8.500 15.500a5 5 0 0 1 0-7M15.500 8.500a5 5 0 0 1 0 7M5.300 18.700a9.500 9.500 0 0 1 0-13.400M18.700 5.300a9.500 9.500 0 0 1 0 13.400"/></svg>My drone detectors</h3>
+        <div class="dd-rows" id="my-detectors"></div>
       </section>
       <section class="set-card grp"><h3 class="grp-h"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4 3.500 6.500v13L9 17l6 2.500 5.500-2.500V4L15 6.500 9 4zM9 4v13M15 6.500v13"/></svg>Map</h3>
         <button class="set go" data-go="map"><div><div class="set-name">Shown on the map</div><div class="set-sub">Airspace, property lines and wind</div></div><svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
@@ -128,6 +126,7 @@
         <label class="set"><div><div class="set-name">Alert sound</div><div class="set-sub">Sound and buzz for new drones</div></div><input type="checkbox" data-set="alertSound"><span class="sw"></span></label>
         <label class="set"><div><div class="set-name">Keep screen on</div><div class="set-sub">For the dash mount</div></div><input type="checkbox" data-set="keepScreenOn"><span class="sw"></span></label>
         <label class="set hidden" id="set-island"><div><div class="set-name">Dynamic Island icon</div><div class="set-sub">Also shows on the Lock Screen</div></div><input type="checkbox" data-set="island"><span class="sw"></span></label>
+        <button class="set go" id="row-receiver" data-go="receiver"><div><div class="set-name">Receiver</div><div class="set-sub"><span class="and">USB receiver and phone radios</span><span class="ios hidden">This iPhone’s own Bluetooth</span></div></div><svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <button class="set go" data-go="updates"><div><div class="set-name">App updates</div><div class="set-sub" id="upd-row">Checks for updates every 2 minutes</div></div><svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <div class="set-buttons hidden" id="upd-ready"><button class="btn primary" id="btn-upd-install">Install update</button></div>
       </section>
@@ -139,17 +138,23 @@
     </div>
     <div class="set-page hidden" data-page="account" data-title="Account">
     </div>
+    <div class="set-page hidden" data-page="plan" data-title="Choose a plan"></div>
+    <div class="set-page hidden" data-page="pay" data-title="Pay"></div>
+    <div class="set-page hidden" data-page="paid" data-title="Cloud plan"></div>
     <div class="set-page hidden" data-page="privacy" data-title="Privacy policy">
       <div class="set-card legal" id="privacy"></div>
     </div>
+    <div class="set-page hidden" data-page="mine" data-title="My drone detectors"><div id="mine-list"></div></div>
+    <div class="set-page hidden" data-page="add" data-title="Add drone detector"><div id="add-pair"></div><div id="add-code"></div></div>
     <div class="set-page hidden" data-page="hh" data-title="Drone detector">
-      <div class="set-card" id="hh-card"></div>
+      <div id="hh-top"></div><div id="hh-settings"></div><div id="hh-more"></div><div id="hh-account"></div><div id="hh-delete"></div>
     </div>
     <div class="set-page hidden" data-page="receiver" data-title="Receiver">
       <div class="set-card">
-        <label class="set" id="set-phone"><div><div class="set-name">Phone's own radios</div><div class="set-sub">Also hear drones close by with the phone's own Bluetooth and Wi-Fi. Short range only. DJI drones need a scanner: the phone can't pick up their Wi-Fi Remote ID.<span id="phone-caps"></span></div></div><input type="checkbox" data-set="phone"><span class="sw"></span></label>
+        <label class="set" id="set-phone"><div><div class="set-name"><span class="and">Phone's own radios</span><span class="ios hidden">This iPhone’s own Bluetooth</span></div><div class="set-sub"><span class="and">Also hear drones close by with the phone's own Bluetooth and Wi-Fi. Short range only. DJI drones need a scanner: the phone can't pick up their Wi-Fi Remote ID.</span><span class="ios hidden">Also hear drones close by with the iPhone itself. Short range, only drones that send Bluetooth 4 Remote ID, and only while the app is open on screen.</span><span id="phone-caps"></span></div></div><input type="checkbox" data-set="phone"><span class="sw"></span></label>
         <label class="set" id="set-rider"><div><div class="set-name">Dronetag RIDER</div><div class="set-sub">Also show the drones a RIDER hears, over Bluetooth. Turning it off forgets the RIDER.</div></div><input type="checkbox" data-set="rider"><span class="sw"></span></label>
-        <div class="set-key"><div class="set-name">USB receiver</div><div class="set-sub">If it stops, this tries it again at once.</div><div class="set-buttons"><button class="btn" id="btn-reconnect">Reconnect receiver</button></div></div>
+        <div class="set-key ios hidden"><div class="set-name">What an iPhone can’t hear</div><div class="set-sub">Remote ID over Wi-Fi, which DJI drones use, or over Bluetooth long range. An iPhone can’t read a USB receiver either. Your drone detector hears these drones and sends them to the app.</div></div>
+        <div class="set-key and"><div class="set-name">USB receiver</div><div class="set-sub">If it stops, this tries it again at once.</div><div class="set-buttons"><button class="btn" id="btn-reconnect">Reconnect receiver</button></div></div>
       </div>
     </div>
     <div class="set-page hidden" data-page="map" data-title="Shown on the map">
@@ -253,6 +258,7 @@
 <script src="detectors.js"></script>
 <script src="people.js"></script>
 <script src="delete-account.js"></script>
+<script src="plan.js"></script>
 <script src="cloud.js"></script>
 </body>
 </html>

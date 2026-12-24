@@ -1,5 +1,6 @@
-/* Drone Detector - "My drone detectors": the ones in the signed-in account, seen and changed from anywhere
-   (spec manage-my-handhelds.md, manage-2 to manage-8). cloud.js makes it and opens it; on its own this file does nothing. */
+/* Drone Lookout - "My drone detectors" in Settings: the ones paired with this phone and the ones in the signed-in account, in one
+   list, with a page for each (spec manage-my-handhelds.md, use-the-handheld-receiver.md, join-a-wi-fi-network.md).
+   app.js gives it the Settings panel (window.RIDset) and calls tick(); cloud.js gives it the account (RIDmine.cloud). */
 'use strict';
 /** The drone detectors whose live view is switched off on this phone, by serial number (manage-11). cloud.js leaves out what
  *  they send to the cloud; the phone app leaves out what the paired one sends over Bluetooth, but still saves it. */
@@ -7,7 +8,7 @@ window.RIDlive = (function () {
   const KEY = 'rid.liveOff', A = window.Android;
   let off = new Set();
   try { off = new Set(JSON.parse(localStorage.getItem(KEY)) || []); } catch (e) { }
-  const tell = () => { if (A && A.setLiveOff) A.setLiveOff(JSON.stringify([...off])); };
+  const tell = () => { try { if (A && A.setLiveOff) A.setLiveOff(JSON.stringify([...off])); } catch (e) { console.error('setLiveOff: ' + e.message); } };   // app 0.2.25 fails here, and Account must still show
   tell();   // the phone app follows this list, also after the page's storage was cleared
   return {
     /** An older phone app can't switch off the paired one. */
@@ -20,21 +21,48 @@ window.RIDlive = (function () {
     },
   };
 })();
-window.RIDdetectors = function ({ ask, tell, signedIn, hasPlan, canChange, look, esc, dist }) {
-  const LIST_MS = 60000, WAIT_MS = 3000, BEEP_TRIES = 16;
+window.RIDmine = (function () {
+  const { esc, haptic, state } = window.RIDset, set = window.RIDset, $ = q => document.querySelector(q);
+  const LIST_MS = 60000, WAIT_MS = 3000, BEEP_TRIES = 16, ROWS = 2;   // ROWS: how many the first page of Settings shows
   const SETTINGS = { led_pct: ['Light brightness', 'Dim', 'Bright'], buzzer_pct: ['Buzzer loudness', 'Quiet', 'Loud'], beep_new: ['Beep on a new drone'] };
-  const NO_PLAN = 'This account has no cloud plan. Without one a drone detector sends nothing to the cloud, so it can’t be seen or changed from here.';
+  const NO_PLAN = 'This account has no cloud plan. Without one a drone detector sends nothing to the cloud, so it can only be seen and changed on a phone connected to it.';
   const NOT_YOU = 'Only an owner or admin of this account can change its drone detectors.';
-  const root = document.createElement('div');
-  root.id = 'detectors'; root.className = 'modal hidden';
-  const card = document.createElement('div');   // kept between drawings, so it slides up only once
-  card.className = 'modal-card glass-solid';
-  root.append(card);
-  document.body.append(root);
+  const CHEV = '<svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const PLUS = '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>';
+  const MINUS = '<svg viewBox="0 0 24 24"><path d="M5 12h14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>';
+  const IOS = !!(window.Android && window.Android.platform === 'ios');
+  const call = (f, ...a) => { const A = window.Android; if (A && A[f]) A[f](...a); };
+  const command = (x, c) => call('handheldCmd', x.link.addr, JSON.stringify(c));
 
-  const fresh = () => ({ view: 'list', serial: '', all: null, at: 0, note: '', busy: '', form: {}, settings: null, asked: new Set(), beep: '' });
-  let ui = fresh(), shown = false, hold = 0, turn = 0, asking = 0, drawn = '';
-  const one = () => (ui.all || []).find(h => h.serial === ui.serial);
+  let cloud = null;   // the account, from cloud.js; none on the public web page
+  const fresh = () => ({ all: null, at: 0, note: '', busy: '', form: {}, addNote: '', settings: null, asked: new Set() });
+  let ui = fresh();
+  let sel = null;                       // the one whose page is open: { key, addr }
+  let say = { note: '', beep: '', busy: '' };   // what its page says about the last thing asked of it
+  let hold = 0, turn = 0, asking = 0;   // no redraw before `hold`; an answer for an earlier page or question is dropped
+  const signedIn = () => !!cloud && cloud.signedIn(), hasPlan = () => cloud.hasPlan(), canChange = () => !cloud || !cloud.signedIn() || cloud.canChange();
+
+  // ------------------------------------------------------------------ one list: this phone's and the account's
+  const phone = () => state().handhelds || null;
+  const paired = () => (phone() || {}).list || [];
+  const linked = x => !!x.link && x.link.state === 'approved';
+  function every() {
+    const by = new Map();
+    for (const l of paired()) by.set(l.key, { key: l.key, serial: l.serial || '', link: l, acct: null });
+    for (const d of (signedIn() && ui.all) || []) { const x = by.get(d.serial); if (x) x.acct = d; else by.set(d.serial, { key: d.serial, serial: d.serial, link: null, acct: d }); }
+    const rank = x => linked(x) ? 0 : x.link ? 1 : 2;
+    for (const x of by.values()) x.name = (x.acct && x.acct.name) || (x.link && x.link.name) || 'Drone detector';
+    return [...by.values()].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, undefined, { numeric: true }) || (a.key < b.key ? -1 : 1));
+  }
+  const find = k => every().find(x => x.key === k);
+  function one() {   // a detector paired a moment ago is known by its Bluetooth address until it has said its serial number
+    if (!sel) return null;
+    const x = find(sel.key) || (sel.addr && every().find(x => x.link && x.link.addr === sel.addr));
+    if (x) sel = { key: x.key, addr: x.link ? x.link.addr : '' };
+    return x || null;
+  }
+  const mayName = x => !x.acct || canChange();
+  const mayDelete = x => !!x.link || canChange();
 
   // ------------------------------------------------------------------ words
   const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
@@ -42,175 +70,326 @@ window.RIDdetectors = function ({ ask, tell, signedIn, hasPlan, canChange, look,
   const when = ms => (sameDay(ms, Date.now()) ? '' : new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ', ') + clock(ms);
   function ago(ms) {
     const m = Math.round((Date.now() - ms) / 60000);
-    return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
+    return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : m < 2160 ? '1 day ago' : `${Math.round(m / 1440)} days ago`;
   }
-  const battery = h => h.battery && h.battery.pct != null ? `Battery ${h.battery.pct}%${h.battery.charging ? ', charging' : ''}` : '';
-  const seen = h => !h.checkedInAt ? 'Hasn’t connected to the cloud yet' : h.silent ? `Not heard from since ${when(h.checkedInAt)}` : `Checked in ${ago(h.checkedInAt)}`;
-  const RX = [['rx_wifi', 'Wi-Fi', 'wifi_receiver'], ['rx_bt', 'Bluetooth', 'bt_receiver']];
-  const stopped = x => x === 'fault' || x === 'down';
-  function faults(h) {
-    const health = h.health || {}, out = RX.filter(([k]) => stopped(health[k])).map(([, n]) => `${n} receiver not running`);
-    const rest = h.faults.filter(f => !RX.some(([k, , code]) => code === f && stopped(health[k])));
-    if (rest.length) out.push(`Fault: ${rest.join(', ')}`);
-    return out;
+  const seen = d => !d.checkedInAt ? 'Hasn’t connected to the cloud yet' : d.silent ? `Not heard from since ${when(d.checkedInAt)}` : `Checked in ${ago(d.checkedInAt)}`;
+  const bars = r => r > -60 ? 'Strong signal' : r > -75 ? 'Good signal' : 'Weak signal';
+  const TODO = { 'no-permission': IOS ? 'allow Bluetooth' : 'allow Nearby devices', 'bluetooth-off': 'turn on Bluetooth', 'location-off': 'turn on Location', 'no-bluetooth': 'this phone has no Bluetooth',
+    'old-app': 'update the app', full: 'waiting for a free place', connecting: 'connecting…' };
+  const linkWord = l => l.state === 'approved' ? 'Connected via Bluetooth' : `Paired with this phone · ${TODO[l.state] || 'not connected'}`;
+  const shortWord = l => { const t = l.state === 'approved' ? 'connected' : TODO[l.state] || 'not connected'; return t[0].toUpperCase() + t.slice(1); };   // in the list
+  const stopped = v => v === 'fault' || v === 'down';
+  // ---------- how one reaches this phone: the same words in the header, the list and on its page (hand-20)
+  const icon = d => `<svg class="path" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+  const NEAR = icon('<rect x="3" y="3.5" width="9.5" height="17" rx="2.4"/><path d="M16 9.2a4.4 4.4 0 0 1 0 5.6M19.2 6.4a8.6 8.6 0 0 1 0 11.2"/>');   // not Bluetooth's own sign, which needs a licence
+  const CLOUD = icon('<path d="M7 18.8a4.6 4.6 0 0 1-.5-9.2 6 6 0 0 1 11.4 1.3 4 4 0 0 1-.6 7.9z"/>');
+  const viaCloud = x => !!x.acct && hasPlan() && x.acct.online && !x.acct.silent && !cloud.offline();
+  const pathWord = (bt, net) => bt && net ? 'Bluetooth and cloud' : `Connected via ${bt ? 'Bluetooth' : 'cloud'}`;
+  const pathIcons = (bt, net) => (bt ? NEAR : '') + (net ? CLOUD : '');
+  /** Battery, receivers, faults and software: from the detector itself when it is connected to this phone, else as the cloud last heard. */
+  function health(x) {
+    const RX = [['wifi', 'Wi-Fi', 'wifi_receiver'], ['bt', 'Bluetooth', 'bt_receiver']], d = x.acct, l = x.link;
+    if (linked(x)) {
+      const hb = l.hb || {}, rx = hb.rx || {};
+      return { bat: hb.bat, rx: RX.filter(([k]) => rx[k]).map(([k, n]) => [n, rx[k].health, rx[k].faults || []]), more: [], sw: (l.fw || {}).s3 };
+    }
+    if (!d) return { rx: [], more: [], sw: ((l || {}).fw || {}).s3 };
+    const h = d.health || {};
+    return { bat: d.battery, rx: d.checkedInAt ? RX.map(([k, n]) => [n, h['rx_' + k], []]) : [], more: d.faults.filter(f => !RX.some(([k, , code]) => code === f && stopped(h['rx_' + k]))), sw: (d.software || {}).s3 };
   }
+  const battery = b => b && b.pct != null ? `Battery ${b.pct}%${b.charging ? ', charging' : ''}` : '';
+  const faults = h => h.rx.filter(r => stopped(r[1])).map(r => `${r[0]} receiver not running`).concat(h.more.length ? [`Fault: ${h.more.join(', ')}`] : []);
   const why = e => !e.type ? 'No connection. This needs data.' : e.type === 'NOT_FOUND' ? 'That drone detector isn’t in your account any more.'
-    : e.type === 'FORBIDDEN' ? NO_PLAN : e.type === 'UNAUTHORIZED' ? (look().catch(() => { }), NOT_YOU) : 'That didn’t work just now. Try again later.';
+    : e.type === 'FORBIDDEN' ? NO_PLAN : e.type === 'UNAUTHORIZED' ? (cloud.look().catch(() => { }), NOT_YOU) : 'That didn’t work just now. Try again later.';
+
+  /** The header's words for all of them together: { text, dot, icons, on: does any reach this phone }. None when there are none. */
+  function reach() {
+    const all = every(), show = all.filter(x => !RIDlive.off(x.serial)), n = show.length, say = (text, dot, more) => ({ text, dot, icons: '', on: false, ...more });
+    const near = show.filter(linked), far = show.filter(x => !linked(x) && viaCloud(x)), c = near.length + far.length;
+    if (!c && signedIn() && !ui.all && !ui.note) return say('Checking your drone detectors…', '');
+    if (!all.length) return signedIn() && !ui.all ? say('Not connected · can’t reach the cloud', 'warn') : null;
+    if (!n) return say(all.length === 1 ? 'Drone detector hidden' : 'Drone detectors hidden', '');
+    if (c) {
+      const up = { on: true, icons: pathIcons(near.length, show.some(viaCloud)) }, ill = [...near, ...far].find(x => faults(health(x)).length);
+      if (ill) return say((n > 1 ? ill.name + ': ' : '') + faults(health(ill))[0], 'warn', up);
+      if (n === 1) return say(pathWord(near.length, viaCloud(show[0])), 'ok', up);
+      if (near.length && far.length) return c < n ? say(`${c} of ${n} connected`, 'ok', up) : say(`${near.length} via Bluetooth, ${far.length} via cloud`, 'ok', { on: true });
+      return say(`${c < n ? `${c} of ${n}` : `${n} connected`} via ${near.length ? 'Bluetooth' : 'cloud'}`, 'ok', up);
+    }
+    const links = show.filter(x => x.link).map(x => x.link.state), acct = show.filter(x => x.acct), last = Math.max(0, ...acct.map(x => x.acct.checkedInAt || 0)), todo = links.find(s => TODO[s] && s !== 'connecting');
+    if (!todo && links.some(s => s === 'connecting' || s === 'pairing')) return say('Connecting to the drone detector…', 'warn');
+    const why = todo ? TODO[todo] : acct.length && cloud.offline() ? 'can’t reach the cloud' : acct.length && !hasPlan() && !links.length ? 'no cloud plan'
+      : last && hasPlan() ? `last seen ${ago(last)}` : links.length ? (n === 1 ? 'looking for it…' : 'looking for them…') : 'never been online';
+    return say(`${n === 1 ? 'Not' : 'None'} connected · ${why}`, 'warn');
+  }
 
   // ------------------------------------------------------------------ what it draws
   const bad = t => t ? `<div class="hh-note" role="alert">${esc(t)}</div>` : '';
-  const btn = (act, text, more = '') => `<button class="btn${more.includes('primary') ? ' primary' : ''}" data-dd="${act}"${more.includes('off') ? ' disabled' : ''}>${text}</button>`;
-  const title = () => ({ list: 'My drone detectors', add: 'Add a drone detector', one: (one() || {}).name || '' })[ui.view];
+  const btn = (act, text, more = '') => `<button type="button" class="btn${more.includes('primary') ? ' primary' : ''}${more.includes('danger') ? ' danger' : ''}" data-dd="${act}"${more.includes('off') ? ' disabled' : ''}>${text}</button>`;
+  const buttons = (...b) => b.some(Boolean) ? `<div class="set-buttons">${b.join('')}</div>` : '';
+  const card = html => `<div class="set-card">${html}</div>`;
+  const choosePlan = () => cloud.choosePlan() ? buttons(btn('plan', 'Choose a plan')) : '';   // whoever pays for the account
+  const note = html => `<div class="set-sub set-note">${html}</div>`;
+  /** Draws only what changed, and never under a finger. */
+  function put(el, html) { if (el.was !== html && Date.now() >= hold) el.innerHTML = el.was = html; }
 
-  // manage-4: the one paired with this phone comes first and opens its Bluetooth page (app.js, window.RIDhh); it isn't
-  // listed twice, and its page links back to its account page. With none paired, the first row pairs one.
-  const phone = () => window.RIDhh && window.RIDhh.has() ? window.RIDhh.line() || {} : null;
-  /** Its live view, on or off, on its row in the list (manage-11). */
-  const live = (serial, name) => `<label class="dd-live"><input type="checkbox" data-dd-live="${esc(serial)}" aria-label="Show what ${esc(name)} hears on the map"${RIDlive.off(serial) ? '' : ' checked'}><span class="sw"></span></label>`;
-  const hidden = serial => RIDlive.off(serial) ? '<div class="rp-sub2">Not on your map</div>' : '';
-  function phoneRow() {
-    const p = phone(); if (!p) return '';
-    const sw = p.serial && RIDlive.paired;
-    return p.name ? `<div class="row" role="button" data-dd="phone"><div class="r-main"><div class="r-title"><span>${esc(p.name)}</span></div><div class="rp-sub">${esc(p.sub)}</div>${sw ? hidden(p.serial) : ''}</div>${sw ? live(p.serial, p.name) : ''}<span class="rp-go">›</span></div>`
-      : `<div class="row" role="button" data-dd="phone"><div class="r-main"><div class="r-title"><span>Pair one with this phone</span></div><div class="rp-sub">Over Bluetooth. No cell signal needed.</div></div><span class="rp-go">›</span></div>`;
+  const canHide = x => !!x.serial && (x.link ? RIDlive.paired : hasPlan());
+  function row(x, full) {
+    const h = health(x), d = x.acct, on = linked(x), sub = (t, red) => `<div class="set-sub${red ? ' hh-bad' : ''}">${t}</div>`;
+    const pct = h.bat && h.bat.pct != null && (on || !d.silent) ? ` · battery ${h.bat.pct}%` : '';
+    const net = viaCloud(x), heard = d && (d.silent || !d.checkedInAt ? seen(d) : `Last seen ${ago(d.checkedInAt)}`);
+    let lines = on || net ? sub(pathIcons(on, net) + pathWord(on, net) + pct) : (x.link ? sub(shortWord(x.link)) : '') + (d ? sub(heard + pct, d.silent) : '');
+    lines += faults(h).map(f => sub(esc(f), true)).join('');
+    if (canHide(x) && RIDlive.off(x.serial)) lines += sub('Not on your map');
+    const live = full && canHide(x) ? `<label class="dd-live"><input type="checkbox" data-dd-live="${esc(x.serial)}" aria-label="Show what ${esc(x.name)} hears on the map"${RIDlive.off(x.serial) ? '' : ' checked'}><span class="sw"></span></label>` : '';
+    return `<div class="set go dd-row" role="button" tabindex="0" data-dd-one="${esc(x.key)}"><div><div class="set-name">${esc(x.name)}</div>${lines}</div>${live}${CHEV}</div>`;
   }
-  function listHtml() {
-    let h = phoneRow() + (hasPlan() ? '' : `<div class="set-sub dd-gap">${NO_PLAN}</div>`);
-    h += bad(ui.note && ui.at ? `${ui.note} This is from ${when(ui.at)}.` : ui.note);
-    if (!ui.all) return h + (ui.note ? `<div class="set-buttons">${btn('again', 'Try again')}</div>` : '<div class="rp-note">Looking…</div>');
-    if (!ui.all.length) h += `<div class="rp-note">${canChange() ? 'None yet. Add yours with the code on its label.' : 'None yet. An owner or admin of this account can add one.'}</div>`;
-    const p = phone();
-    if (ui.all.length && hasPlan()) h = `<div class="set-sub dd-gap">Switch one off to keep its drones off your map and out of this phone’s alerts. It still saves its flights.</div>` + h;
-    for (const d of ui.all.filter(d => !(p && p.serial && d.serial === p.serial))) {
-      h += `<div class="row" role="button" data-dd-one="${esc(d.serial)}"><div class="r-main"><div class="r-title"><span>${esc(d.name)}</span></div>
-        ${battery(d) && !d.silent ? `<div class="rp-sub">${battery(d)}</div>` : ''}<div class="rp-sub${d.silent ? ' hh-bad' : ''}">${seen(d)}</div>
-        ${faults(d).map(f => `<div class="rp-sub hh-bad">${esc(f)}</div>`).join('')}${hasPlan() ? hidden(d.serial) : ''}</div>${hasPlan() ? live(d.serial, d.name) : ''}<span class="rp-go">›</span></div>`;
+  const addRow = () => phone() || (cloud && canChange()) ? `<button class="set go dd-add" data-dd="add"><div><div class="set-name">Add drone detector</div></div>${CHEV}</button>` : '';
+  /** What the list can't show yet, and what the phone says after one was deleted. */
+  function listNotes() {
+    const said = signedIn() ? ui.all ? (ui.note ? `${ui.note} This is from ${when(ui.at)}.` : '') : ui.note : '';
+    return bad((phone() || {}).note) + bad(said) + (signedIn() && !ui.all ? (ui.note ? buttons(btn('again', 'Try again')) : '<div class="set-sub dd-gap">Looking…</div>') : '');
+  }
+  const none = () => signedIn() && !canChange() ? 'None yet. An owner or admin of this account can add one.' : 'None yet.';
+  function mainHtml() {
+    const all = every(), more = all.length > ROWS;
+    return all.slice(0, ROWS).map(x => row(x)).join('') + (more ? `<button class="set go" data-dd="all"><div><div class="set-name">See all ${all.length}</div></div>${CHEV}</button>` : '')
+      + (!all.length && !(signedIn() && !ui.all) ? `<div class="set-sub dd-gap">${none()}</div>` : '') + listNotes() + addRow();
+  }
+  function mineHtml() {
+    const all = every();
+    return (signedIn() && !hasPlan() ? note(NO_PLAN + choosePlan()) : '')
+      + (all.some(canHide) ? note('Switch one off to keep its drones off your map and out of this phone’s alerts. It still saves its flights.') : '')
+      + card(all.map(x => row(x, true)).join('') + (all.length || (signedIn() && !ui.all) ? '' : `<div class="set-sub dd-gap">${none()}</div>`) + listNotes() + addRow());
+  }
+
+  // ---------- "Add drone detector": pair one that is here (hand-14), or put one that isn't in the account (manage-2)
+  let pairing = '';   // the one tapped: its page opens once it is paired
+  function pairHtml() {
+    const p = phone(); if (!p) return cloud ? '' : card('<div class="set-key"><div class="set-sub">Pairing a drone detector needs the phone app.</div></div>');
+    const a = p.adding, found = p.found || [], off = { 'no-permission': IOS ? 'Allow Bluetooth for Drone Lookout in the iPhone’s Settings to pair one.' : 'Allow Nearby devices to pair one.', 'bluetooth-off': 'Turn on Bluetooth to pair one.',
+      'location-off': 'Turn on Location to pair one.', 'no-bluetooth': 'This phone has no Bluetooth.' }[p.radio];
+    const busy = a && !['rejected', 'old-app', 'lost'].includes(a.state);
+    let h = '<div class="set-name">Pair one with this phone</div><div class="set-sub">Press the pair button on the drone detector once (its light flashes blue), then tap it below. No cell signal needed.</div>';
+    if (off) h += bad(off);
+    else if (busy) h += `<div class="hh-list"><div class="hh-row"><b>${esc(a.name || 'Drone detector')}</b><span>Pairing…</span></div></div>`;
+    else if (p.picking) h += '<div class="hh-list">' + (found.length ? found.map(f => `<button class="hh-row" data-dd-pick="${esc(f.addr)}"><b>${esc(f.name)}</b><span class="${f.window ? 'hh-ready' : ''}">${
+      f.window ? 'Ready to pair' : f.window === false ? 'Press its pair button' : bars(f.rssi)}</span></button>`).join('') : '<div class="set-sub">Looking for drone detectors…</div>') + '</div>';
+    h += bad((a && !busy && (a.note || (a.state === 'old-app' ? 'Update the app to use this drone detector.' : ''))) || p.note || ui.addNote);
+    if (!off && !busy && !p.picking) h += buttons(btn('look', 'Look again'));
+    return card(`<div class="set-key">${h}</div>`);
+  }
+  const field = (name, label, hint, more) => `<input name="${name}" placeholder="${hint}" aria-label="${label}" value="${esc(ui.form[name] || '')}" autocomplete="off" spellcheck="false" ${more}>`;
+  const codeField = () => field('code', 'Code', 'Code, like ABCDE-12345', 'autocapitalize="characters" maxlength="20" required');
+  const signInHtml = t => `<div class="set-sub">${t}</div>${buttons(btn('signin', 'Sign in'))}`;
+  function codeHtml() {
+    if (!cloud || !canChange()) return '';
+    const head = '<div class="set-name">Add one that isn’t here</div>';
+    if (!signedIn()) return card(`<div class="set-key">${head}${signInHtml('With an account you can add one with the code on its label, and see what it hears from anywhere.')}</div>`);
+    return card(`<form class="set-key" data-dd-form="add">${head}<div class="set-sub">The serial number and the code are printed on its label, next to the QR code. This puts it in your account.</div>
+      ${field('serial', 'Serial number', 'Serial number, like SN0000123', 'autocapitalize="characters" maxlength="14" required')}${codeField()}
+      ${field('name', 'Name', 'Name it, like Truck (optional)', 'autocapitalize="words" maxlength="40"')}
+      ${bad(say.note)}<div class="set-buttons"><button class="btn primary"${say.busy ? ' disabled' : ''}>${say.busy === 'add' ? 'Adding…' : 'Add it'}</button></div></form>`);
+  }
+
+  // ---------- one drone detector's page: everything about it (manage-4, hand-18)
+  function topHtml(x) {
+    const h = health(x), d = x.acct, on = linked(x), l = x.link, red = t => `<span class="hh-bad">${esc(t)}</span>`;
+    const heard = on && state().t - (l.lastDrone || 0) < 15 ? ' · hearing a drone now' : '';
+    const cloudWord = !d ? '' : viaCloud(x) ? `${CLOUD}Connected via cloud · c${seen(d).slice(1)}` : d.silent ? red(seen(d)) : d.checkedInAt ? `Not connected to the cloud · last seen ${ago(d.checkedInAt)}` : seen(d);
+    const rx = h.rx.map(([n, v, f]) => stopped(v) ? red(`${n} receiver not running${f.length ? ` (${f.join(', ')})` : ''}`) : `${n} receiver ${v === 'ok' ? 'OK' : 'not reported yet'}`).join(' · ');
+    const lines = [l ? (on ? NEAR : '') + linkWord(l) + heard : '', cloudWord, battery(h.bat), rx, h.more.length ? red(`Fault: ${h.more.join(', ')}`) : '', [x.serial ? `Serial ${esc(x.serial)}` : '', d && !on && h.sw ? `software ${esc(h.sw)}` : ''].filter(Boolean).join(' · ')];
+    const beep = on || (d && hasPlan() && canChange());
+    let t = `<div class="hh-ok">${lines.filter(Boolean).join('<br>')}</div>`;
+    if (l && l.state === 'full') t += `<div class="set-sub dd-gap">This phone is connected to as many drone detectors as its Bluetooth can hold. This one connects by itself when a place is free.</div>`;
+    t += bad((l && l.note) || '') + bad(say.note) + (say.beep ? `<div class="hh-ok" role="status"><b>${esc(say.beep)}</b></div>` : '');
+    return card(`<div class="set-key">${t}${buttons(l && l.state === 'full' ? btn('connect', 'Connect now', 'primary') : '', beep ? btn('beep', 'Find it (beep)', say.busy === 'beep' ? 'off' : '') : '', mayName(x) ? btn('rename', 'Rename') : '')}</div>`);
+  }
+  // The value just asked for shows at once, until the drone detector has it (or 5 s went by with no answer)
+  const want = new Map();
+  function settingsOf(x) {
+    const now = (k, v) => { const w = want.get(k); if (w && (w.v === v || Date.now() - w.at > 5000)) want.delete(k); return want.has(k) ? w.v : v; };
+    if (linked(x)) {
+      const s = x.link.settings || {}, a = x.link.lastAck, no = a && a.cmd === 'settings.set' && a.ok === false && state().t - (a._t || 0) < 15 ? String(a.msg || a.err) : '';
+      const key = (no.match(/^(\w+):/) || [])[1];
+      if (no) want.clear();
+      return Object.keys(SETTINGS).filter(k => s[k] != null).map(k => ({ key: k, value: now(k, s[k]), line: no && key === k   // cloud-9: "the app says so"
+        ? `<div class="hh-note">The drone detector didn't take that change: ${esc(no.replace(/^\w+:/, SETTINGS[k][0] + ' must be'))}. It kept its old setting.</div>` : '' }));
     }
-    return canChange() ? h + `<div class="set-buttons">${btn('add', 'Add a drone detector', 'primary')}</div>` : h;
+    if (!x.acct || !hasPlan()) return null;
+    const order = Object.keys(SETTINGS);
+    return ui.settings && ui.settings.filter(s => SETTINGS[s.key] && s.value != null).sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key)).map(s => ({ key: s.key, value: want.has(s.key) ? want.get(s.key).v : s.waitingFor == null ? s.value : s.waitingFor, real: s.value,
+      line: s.waitingFor != null || want.has(s.key) ? '<div class="hh-ok">Waiting for the drone detector</div>' : s.refused && ui.asked.has(s.key) ? '<div class="hh-note">The drone detector didn’t take that change. It kept its old setting.</div>' : '' }));
   }
-  function addHtml() {
-    const box = (name, label, hint, more) => `<input name="${name}" placeholder="${hint}" aria-label="${label}" value="${esc(ui.form[name] || '')}" autocomplete="off" spellcheck="false" ${more}>`;
-    return `<form class="set-key"><div class="set-sub">The serial number and the code are printed on its label, next to the QR code.</div>
-      ${box('serial', 'Serial number', 'Serial number, like SN0000123', 'autocapitalize="characters" maxlength="14" required')}
-      ${box('code', 'Code', 'Code, like ABCDE-12345', 'autocapitalize="characters" maxlength="20" required')}
-      ${box('name', 'Name', 'Name it, like Truck (optional)', 'autocapitalize="words" maxlength="40"')}
-      ${bad(ui.note)}<div class="set-buttons"><button class="btn primary"${ui.busy ? ' disabled' : ''}>${ui.busy ? 'Adding…' : 'Add it'}</button></div>
-      <div class="set-sub">This puts it in your account. Pairing it with this phone over Bluetooth is separate: "Pair one with this phone" at the top of the list.</div></form>`;
+  function settingHtml(s, may) {
+    const [name, lo, hi] = SETTINGS[s.key], v = +s.value;
+    if (!may) return `<div class="set set-static"><div class="set-name">${name}</div><div class="dd-value">${lo ? `${+s.real}%` : s.real ? 'On' : 'Off'}</div></div>`;
+    if (!lo) return `<label class="set"><div><div class="set-name">${name}</div><div class="set-sub">The drone detector beeps when no phone is connected</div>${s.line}</div><input type="checkbox" data-dd-set="${s.key}"${v ? ' checked' : ''}><span class="sw"></span></label>`;
+    const step = (by, icon, word) => `<button class="dd-round" data-dd-step="${by}" data-key="${s.key}" aria-label="${name}: ${word}"${(by < 0 ? v <= 0 : v >= 100) ? ' disabled' : ''}>${icon}</button>`;
+    return `<div class="hh-set" data-dd-row="${s.key}"><div class="dd-line"><div class="set-name">${name}</div><div class="dd-value">${v}%</div></div>
+      <div class="slider-row">${step(-10, MINUS, lo)}<input type="range" min="0" max="100" step="5" value="${v}" style="--v:${v}%" data-dd-set="${s.key}" aria-label="${name}">${step(10, PLUS, hi)}</div>
+      <div class="dd-ends"><span>${lo}</span><span>${hi}</span></div>${s.line}</div>`;
   }
-  function settingHtml(s) {
-    const [name, lo, hi] = SETTINGS[s.key], now = s.waitingFor == null ? s.value : s.waitingFor;
-    if (!canChange()) return `<div class="set"><div class="set-name">${name}</div><div class="dd-value">${lo ? `${+s.value}%` : s.value ? 'On' : 'Off'}</div></div>`;
-    const line = s.waitingFor != null ? '<div class="hh-ok">Waiting for the drone detector</div>'
-      : s.refused && ui.asked.has(s.key) ? '<div class="hh-note">The drone detector didn’t take that change. It kept its old setting.</div>' : '';
-    if (lo) return `<div class="hh-set"><div class="set-name">${name}</div><div class="slider-row"><span>${lo}</span><input type="range" min="0" max="100" step="5" value="${+now}" data-dd-set="${s.key}" aria-label="${name}"><span>${hi}</span></div>${line}</div>`;
-    return `<label class="set"><div><div class="set-name">${name}</div><div class="set-sub">It beeps when no phone is connected</div>${line}</div><input type="checkbox" data-dd-set="${s.key}"${now ? ' checked' : ''}><span class="sw"></span></label>`;
+  function settingsHtml(x) {
+    const s = settingsOf(x), may = linked(x) || canChange();
+    if (s && s.length) return '<div class="set-h">Settings</div>' + card(s.map(r => settingHtml(r, may)).join(''));
+    if (linked(x) || (x.acct && hasPlan() && !s)) return '';   // on their way
+    return note(x.acct && hasPlan() ? 'Its settings show here once it has connected to the cloud.' : 'Its settings show here once it is connected to this phone.');
   }
-  function oneHtml() {
-    const d = one(), health = d.health || {};
-    const rx = d.checkedInAt ? RX.map(([k, n]) => `<span${stopped(health[k]) ? ' class="hh-bad"' : ''}>${n} receiver ${stopped(health[k]) ? 'not running' : health[k] === 'ok' ? 'OK' : 'not reported yet'}</span>`).join(' · ') : '';
-    const rest = faults(d).filter(f => f.startsWith('Fault'));
-    const lines = [battery(d), `<span${d.silent ? ' class="hh-bad"' : ''}>${seen(d)}</span>`, rx, ...rest.map(f => `<span class="hh-bad">${esc(f)}</span>`),
-      `Serial ${esc(d.serial)}${d.software && d.software.s3 ? ' · software ' + esc(d.software.s3) : ''}`];
-    let h = `<div class="set-card"><div class="set-key"><div class="hh-ok">${lines.filter(Boolean).join('<br>')}</div>${bad(ui.note)}${ui.beep ? `<div class="hh-ok" role="status"><b>${esc(ui.beep)}</b></div>` : ''}
-      ${canChange() ? `<div class="set-buttons">${hasPlan() ? btn('beep', 'Find it (beep)', ui.busy === 'beep' ? 'off' : '') : ''}${btn('rename', 'Rename')}</div>` : ''}</div></div>`;
-    if (!hasPlan()) h += `<div class="set-sub dd-gap">${NO_PLAN}</div>`;
-    else {
-      h += `<div class="row" role="button" data-dd="past"><div class="r-main"><div class="r-title"><span>Past flights</span></div><div class="rp-sub">What it heard, also with no phone near it</div></div><span class="rp-go">›</span></div>`;
-      const set = (ui.settings || []).filter(s => SETTINGS[s.key] && s.value != null);
-      if (set.length) h += `<div class="set-h">Settings</div><div class="set-card">${set.map(settingHtml).join('')}</div>`;
-      else if (ui.settings) h += '<div class="set-sub dd-gap">Its settings show here once it has connected to the cloud.</div>';
+  // hupdate-10: "Software" shows the version and an update's progress. Updates are meant to come over the air (open-46);
+  // until then a test update file can be sent from here, after five taps on "Software".
+  let files = false, taps = 0, tapAt = 0;
+  function softwareHtml(x) {
+    const l = x.link, u = l.update || { state: 'none' }, i = u.info || {}, sw = l.fw && l.fw.s3;
+    if (!linked(x) && u.state === 'none') return '';
+    const what = i.part ? `${esc(i.part)} software ${esc(i.version)} · ${(i.size / 1048576).toFixed(1)} MB` : '';
+    const line = { ready: `Ready to install: ${what}`, starting: 'Starting the update…', sending: `Sending the update: ${u.pct}%`,
+      waiting: `Waiting for the drone detector to come back (${u.pct}% sent; it carries on where it stopped)`, verifying: 'The drone detector is checking the update…',
+      waiting_idle: 'The update installs once no drone has been heard for 60 s.', installing: 'Installing: the drone detector restarts in a moment.',
+      done: `Update finished. The drone detector runs software ${esc(sw || '?')}.` }[u.state] || (sw ? `Version ${esc(sw)}` : '');
+    const b = u.state === 'ready' ? [btn('upd-cancel', 'Cancel'), btn('upd-go', 'Install', 'primary')] : ['starting', 'sending', 'waiting'].includes(u.state) ? [btn('upd-cancel', 'Stop the update')]
+      : ['verifying', 'waiting_idle', 'installing'].includes(u.state) || !files ? [] : [btn('upd-pick', 'Install an update file')];
+    return `<div class="set-key"><div class="set-name" data-dd="sw">Software</div>${line ? `<div class="hh-ok">${line}</div>` : ''}${u.state === 'failed' ? bad(u.error || 'The update failed.') : ''}${buttons(...b)}</div>`;
+  }
+  function moreHtml(x) {
+    let h = '';
+    if (canHide(x)) h += `<label class="set"><div><div class="set-name">Show on my map</div><div class="set-sub">Off keeps its drones off your map and out of this phone’s alerts. It still saves its flights.</div></div><input type="checkbox" data-dd-live="${esc(x.serial)}"${RIDlive.off(x.serial) ? '' : ' checked'}><span class="sw"></span></label>`;
+    if (x.serial) h += `<button class="set go" data-dd="past"><div><div class="set-name">Past flights</div><div class="set-sub">${x.acct && hasPlan() ? 'What it heard, also with no phone near it' : 'What it heard while connected to this phone'}</div></div>${CHEV}</button>`;
+    if (linked(x)) { const w = (x.link.wifiList || {}).connected; h += `<button class="set go" data-dd="wifi"><div><div class="set-name">Wi-Fi</div><div class="set-sub">${w ? `Connected to ${esc(w)}` : 'Join it to a network'}</div></div>${CHEV}</button>`; }
+    if (x.link) h += softwareHtml(x);
+    return h && card(h);
+  }
+  function accountHtml(x) {
+    let h = '';
+    if (cloud) {
+      let t;
+      if (!signedIn()) t = signInHtml('Sign in to add it to your account and see what it hears from anywhere.');
+      else if (x.acct) t = `<div class="set-sub">${!hasPlan() ? NO_PLAN + choosePlan() : canChange() ? 'In your account. Everyone in the account sees what it hears, from anywhere.' : `In your account. ${NOT_YOU}`}</div>`;
+      else if (!ui.all) t = ui.note ? bad(ui.note) + buttons(btn('again', 'Try again')) : '<div class="set-sub">Looking…</div>';
+      else if (!canChange()) t = '<div class="set-sub">Not in your account. An owner or admin of this account can add it.</div>';
+      else if (!x.serial) t = '<div class="set-sub">Not in your account. You can add it here once it has connected to this phone.</div>';
+      else t = `<div class="set-sub">Not in your account. Add it to see what it hears from anywhere. The code is printed on its label, next to the QR code.</div>${codeField()}${bad(say.code)}
+        <div class="set-buttons"><button class="btn primary"${say.busy ? ' disabled' : ''}>${say.busy === 'add' ? 'Adding…' : 'Add it to your account'}</button></div>`;
+      h += card(`<form class="set-key" data-dd-form="mine"><div class="set-name">Your account</div>${t}</form>`);
     }
-    if (!canChange()) return h + `<div class="set-sub dd-gap">${NOT_YOU}</div>`;
-    return h + `<div class="set-buttons">${btn('remove', 'Remove this drone detector', ui.busy === 'remove' ? 'off' : '')}</div>`;
+    if (!x.link && phone()) h += card(`<div class="set-key"><div class="set-name">This phone</div><div class="set-sub">Not paired. Pair it to get its drones over Bluetooth, with no cell signal.</div>${buttons(btn('add', 'Pair it with this phone'))}</div>`);
+    return h;
   }
+
+  const PARTS = { main: [['#my-detectors', mainHtml]], mine: [['#mine-list', mineHtml]], add: [['#add-pair', pairHtml], ['#add-code', codeHtml]],
+    hh: [['#hh-top', topHtml], ['#hh-settings', settingsHtml], ['#hh-more', moreHtml], ['#hh-account', accountHtml],
+      ['#hh-delete', x => mayDelete(x) ? buttons(btn('delete', 'Delete this drone detector', say.busy === 'delete' ? 'danger off' : 'danger')) : '']] };
+  let onPage = '';
   function draw() {
-    if (!shown) return;
-    if ((ui.view === 'one' && !one()) || (ui.view === 'add' && !canChange())) ui.view = 'list';
-    const body = { list: listHtml, add: addHtml, one: oneHtml }[ui.view]();
-    const html = `<div class="modal-head">${ui.view === 'list' ? '' : '<button class="back" data-dd="back" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>'}
-      <div class="modal-title dd-title">${esc(title())}</div><button class="icon-btn plain" data-dd="close" aria-label="Close">✕</button></div>${body}`;
-    if (html === drawn || Date.now() < hold) return;
-    const top = card.dataset.view === ui.view ? card.scrollTop : 0;
-    card.innerHTML = drawn = html;
-    card.dataset.view = ui.view;
-    card.scrollTop = top;
+    const page = set.page(), x = page === 'hh' ? one() : null;
+    if (page !== onPage) turned(page);
+    if (page === 'hh' && !x) { if (!signedIn() || ui.all || ui.note) set.back(); return; }   // deleted, here or on another phone
+    if (x) set.title(x.name);
+    if (page === 'add' && pairing) { const l = paired().find(l => l.addr === pairing); if (l) { pairing = ''; return openOne(l.key, l.addr, true); } }
+    for (const [box, html] of PARTS[page] || []) put($(box), html(x));
+    drawWifi();
   }
-  function go(view, more = {}) { Object.assign(ui, { view, note: '', busy: '', beep: '' }, more); turn++; asking++; hold = 0; draw(); }
+  /** Another page of Settings: the add page looks for drone detectors only while it is open. */
+  function turned(page) {
+    if (onPage === 'add') { pairing = ''; ui.addNote = ''; if (phone()) call('handheldPick', false); }
+    if (page === 'add') { ui.addNote = (phone() || {}).note || ''; say = { note: '', beep: '', busy: '' }; ui.form = {}; look(); }   // that note goes when the phone starts looking
+    if (['main', 'mine', 'hh'].includes(page) && signedIn() && Date.now() - ui.at > 15000) loadList();
+    onPage = page; hold = 0; turn++;
+  }
+  const look = () => { if (phone()) call('handheldPick', true); };
+  function openOne(key, addr = '', swap = false) {
+    sel = { key, addr }; say = { note: '', beep: '', busy: '' }; ui.form = {}; ui.settings = null; ui.asked = new Set(); want.clear(); asking++; turn++; hold = 0;
+    if (swap) set.swap('hh'); else set.open('hh');
+    draw(); loadSettings();
+  }
 
   // ------------------------------------------------------------------ what it asks the cloud
   async function loadList() {
     const mine = ui;
+    if (!signedIn()) return;
     try {
-      const all = await ask('handhelds.list'); if (mine !== ui) return;
-      Object.assign(ui, { all, at: Date.now() }); if (ui.view === 'list') ui.note = '';
-      const p = phone(); for (const s of RIDlive.list()) if (!all.some(d => d.serial === s) && !(p && p.serial === s)) RIDlive.set(s, true);   // gone from the account
-    }
-    catch (e) { if (mine === ui && ui.view === 'list') ui.note = why(e); }
+      const all = await cloud.ask('handhelds.list'); if (mine !== ui) return;
+      Object.assign(ui, { all, at: Date.now(), note: '' });
+      for (const s of RIDlive.list()) if (!all.some(d => d.serial === s) && !paired().some(l => l.serial === s)) RIDlive.set(s, true);   // gone from the account
+    } catch (e) { if (mine === ui) ui.note = why(e); }
     if (mine === ui) draw();
   }
   async function loadSettings() {
-    const mine = asking, serial = ui.serial;
-    if (!hasPlan()) return;
-    try { const s = await ask('handhelds.settings', { serial }); if (mine === asking) { ui.settings = s; draw(); } } catch (e) { /* the next look gets it */ }
+    const mine = asking, x = one();
+    if (!x || !x.acct || !hasPlan() || linked(x)) return;
+    try { const s = await cloud.ask('handhelds.settings', { serial: x.serial }); if (mine === asking) { ui.settings = s; draw(); } } catch (e) { /* the next look gets it */ }
   }
-  function openOne(serial) { go('one', { serial, settings: null, asked: new Set() }); loadSettings(); }
-  async function change(key, value) {
-    const mine = ++asking, serial = ui.serial;   // only the newest answer counts
-    ui.asked.add(key); ui.note = '';
-    ui.settings = ui.settings.map(s => s.key === key ? { ...s, waitingFor: value === s.value ? null : value } : s);
-    draw();
-    try { const s = await tell('handhelds.setSettings', { serial, settings: { [key]: value } }); if (mine === asking) ui.settings = s; }
-    catch (e) { if (mine === asking) { ui.note = why(e); ui.asked.delete(key); await loadSettings(); } }
+  async function cloudSet(serial, key, v) {
+    const mine = ++asking;   // only the newest answer counts
+    ui.asked.add(key); say.note = '';
+    try { const s = await cloud.tell('handhelds.setSettings', { serial, settings: { [key]: v } }); if (mine === asking) { ui.settings = s; want.clear(); } }
+    catch (e) { if (mine === asking) { say.note = why(e); ui.asked.delete(key); want.clear(); await loadSettings(); } }
     draw();
   }
-  async function beep() {
-    const mine = turn, serial = ui.serial, say = (t, busy = '') => { if (mine === turn) { ui.beep = t; ui.busy = busy; draw(); } };
-    ui.note = ''; say('Asking it to beep…', 'beep');
+  async function beep(x) {
+    if (linked(x)) return command(x, { cmd: 'beep', ms: 1000 });
+    const mine = turn, serial = x.serial, tell = (t, busy = '') => { if (mine === turn) { say.beep = t; say.busy = busy; draw(); } };
+    say.note = ''; tell('Asking it to beep…', 'beep');
     try {
-      const { id } = await tell('handhelds.beep', { serial });
+      const { id } = await cloud.tell('handhelds.beep', { serial });
       for (let i = 0; i < BEEP_TRIES && mine === turn; i++) {
         await new Promise(r => setTimeout(r, 1000));
-        const r = await ask('handhelds.beeped', { serial, id }).catch(() => ({}));
-        if (r.answered) return say(r.ok ? 'It beeped.' : 'It didn’t beep.');
+        const r = await cloud.ask('handhelds.beeped', { serial, id }).catch(() => ({}));
+        if (r.answered) return tell(r.ok ? 'It beeped.' : 'It didn’t beep.');
       }
-      say('No answer. It may be out of coverage.');
-    } catch (e) { say(e.type === 'PRECONDITION_FAILED' ? 'The drone detector is offline, so it can’t beep now.' : why(e)); }
+      tell('No answer. It may be out of coverage.');
+    } catch (e) { tell(e.type === 'PRECONDITION_FAILED' ? 'The drone detector is offline, so it can’t beep now.' : why(e)); }
   }
-  async function add(f) {
-    ui.form = { serial: String(f.get('serial')).trim(), code: String(f.get('code')).trim(), name: String(f.get('name') || '').trim() };
-    ui.busy = 'add'; ui.note = ''; draw();
+  /** Into the account with the code on its label. From the add page its own page opens next. */
+  async function addToAccount(form) {
+    const f = new FormData(form), here = form.dataset.ddForm === 'mine' ? one() : null, get = k => String(f.get(k) || '').trim();
+    ui.form = { serial: here ? here.serial : get('serial'), code: get('code'), name: here ? here.link.label || '' : get('name') };
+    say.busy = 'add'; say.note = say.code = ''; draw();
     const mine = turn, { serial, code, name } = ui.form;
-    try { await tell('handhelds.add', { serial, code, ...(name ? { name } : {}) }); }
+    try { await cloud.tell('handhelds.add', { serial, code, ...(name ? { name } : {}) }); }
     catch (e) {
       if (mine !== turn) return;
-      ui.busy = '';
-      ui.note = { BAD_REQUEST: 'That code doesn’t match a drone detector. Check it and try again.', CONFLICT: 'This drone detector belongs to another account. Its owner must remove it first.',
+      const t = { BAD_REQUEST: 'That code doesn’t match a drone detector. Check it and try again.', CONFLICT: 'This drone detector belongs to another account. Its owner must remove it first.',
         TOO_MANY_REQUESTS: 'Too many wrong codes. Try again tomorrow.' }[e.type] || why(e);
+      say.busy = ''; say[here ? 'code' : 'note'] = t;
       return draw();
     }
-    if (mine === turn) go('list', { form: {} });
-    loadList();
+    await loadList();
+    if (mine !== turn) return;
+    ui.form = {}; say.busy = '';
+    const d = (ui.all || []).find(d => d.serial.toUpperCase() === serial.toUpperCase());
+    if (here) { loadSettings(); draw(); } else if (d) openOne(d.serial, '', true); else set.back();
   }
-  async function rename() {
-    const d = one(), name = (prompt('Name this drone detector', d.name) || '').trim().slice(0, 40);
-    if (!name || name === d.name) return;
-    try { await tell('handhelds.rename', { serial: d.serial, name }); if (one()) one().name = name; } catch (e) { ui.note = why(e); }
+  async function rename(x) {
+    const own = !x.acct, typed = prompt(own ? 'Name this drone detector (empty for its own name)' : 'Name this drone detector', x.name);
+    if (typed == null) return;
+    const name = typed.trim().slice(0, 40);
+    if (name === x.name || (!name && !own)) return;
+    say.note = '';
+    if (!own) try { await cloud.tell('handhelds.rename', { serial: x.serial, name }); x.acct.name = name; } catch (e) { say.note = why(e); return draw(); }
+    if (x.link) call('handheldRename', x.link.addr, name);
     draw();
   }
-  async function remove() {
-    const d = one();
-    if (!confirm(`Remove ${d.name} from your account? Anyone with its label code can then add it.`)) return;
-    ui.busy = 'remove'; ui.note = ''; draw();
-    const mine = turn;
-    try { await tell('handhelds.remove', { serial: d.serial }); } catch (e) { if (mine === turn) { ui.busy = ''; ui.note = why(e); draw(); } return; }
-    ui.all = ui.all.filter(x => x.serial !== d.serial);
-    if (mine === turn) go('list'); else draw();
-    loadList();
+  async function remove(x) {
+    const out = !!x.acct && canChange();   // it leaves the account too, for everyone
+    if (!confirm(out ? `Delete ${x.name}? It comes ${x.link ? 'off this phone and ' : ''}out of your account, for everyone in it. Anyone with its label code can then add it.`
+      : `Delete ${x.name} from this phone? ${x.acct ? 'It stays in the account. ' : ''}To use it here again, press its pair button and add it again.`)) return;
+    say.note = '';
+    if (out) {
+      say.busy = 'delete'; draw();
+      try { await cloud.tell('handhelds.remove', { serial: x.serial }); }
+      catch (e) { say.busy = ''; if (e.type !== 'NOT_FOUND') { if (set.page() === 'hh') say.note = why(e); else ui.note = why(e); return draw(); } }
+      say.busy = ''; ui.all = ui.all.filter(d => d.serial !== x.serial);
+    }
+    if (x.link) call('handheldForget', x.link.addr);
+    if (x.serial && !(x.acct && !out)) RIDlive.set(x.serial, true);
+    if (set.page() === 'hh' && sel && sel.key === x.key) { sel = null; set.back(); }
+    hold = 0; draw(); if (out) loadList();
   }
   /** One of `flights` as the app's own replay takes it (app.js), or null when the drone never sent its position. */
   async function track(f) {
     const pts = [], pil = [];
-    for (const p of await ask('drones.track', { flightId: f.flightId })) {
+    for (const p of await cloud.ask('drones.track', { flightId: f.flightId })) {
       const t = p.at / 1000, q = pil[pil.length - 1];
       if (p.pilotLat != null && p.pilotLon != null && (!q || q[1] !== p.pilotLat || q[2] !== p.pilotLon)) pil.push([t, p.pilotLat, p.pilotLon]);
       if (p.lat != null && p.lon != null) pts.push([t, p.lat, p.lon, p.height, p.altGeo, p.speed, p.vspeed, p.dir, p.rssi]);
@@ -218,49 +397,146 @@ window.RIDdetectors = function ({ ask, tell, signedIn, hasPlan, canChange, look,
     return pts.length ? RIDrp.flight({ id: f.droneId || f.mac || f.flightId, pil, meta: { serial: f.serial, MAC: f.mac || undefined } }, pts) : null;
   }
 
-  // ------------------------------------------------------------------ opening, closing, taps
-  function show() { shown = true; drawn = ''; root.classList.remove('hidden'); draw(); }
-  function hide() { shown = false; hold = 0; root.classList.add('hidden'); }
-  function back() {
-    if (!shown) return false;
-    if (ui.view === 'list') hide(); else go('list');
-    return true;
+  // ------------------------------------------------------------------ light, buzzer, beep (hand-18, hand-21, manage-7)
+  // Over Bluetooth the light follows at once. The drone detector saves every setting to its flash, so the moves go at most one
+  // per 200 ms, the buzzer waits for the tapping to stop, and then beeps at its new loudness (silent at 0 %).
+  const timers = {}; let ledAt = 0;
+  function change(x, key, v) {
+    want.set(key, { v, at: Date.now() }); paint(key, v); clearTimeout(timers[key]);
+    const over = linked(x);
+    const send = () => {
+      if (!over) return cloudSet(x.serial, key, v);
+      if (key === 'led_pct') ledAt = Date.now();
+      command(x, { cmd: 'settings.set', settings: { [key]: v } });
+      if (key === 'buzzer_pct' && v > 0) command(x, { cmd: 'beep', ms: 300 });
+    };
+    const wait = key === 'beep_new' ? 0 : !over ? 600 : key === 'led_pct' ? ledAt + 200 - Date.now() : 250;
+    if (wait <= 0) send(); else timers[key] = setTimeout(send, wait);
   }
-  root.addEventListener('click', e => {
-    if (e.target === root) return hide();
+  function paint(key, v) {   // in place, so the finger keeps its button
+    const r = $(`#hh-settings [data-dd-row="${key}"]`); if (!r) return;
+    r.querySelector('.dd-value').textContent = v + '%'; const i = r.querySelector('input'); i.value = v; i.style.setProperty('--v', v + '%');
+    for (const b of r.querySelectorAll('[data-dd-step]')) b.disabled = +b.dataset.ddStep < 0 ? v <= 0 : v >= 100;
+    $('#hh-settings').was = null;
+  }
+
+  // ------------------------------------------------------------------ taps
+  const box = $('#settings .modal-body');
+  const ACTS = {
+    all: () => set.open('mine'), add: () => { set.open('add'); draw(); }, again: loadList, look,
+    signin: () => cloud.signIn(() => { set.back(); draw(); loadList(); }),
+    rename, beep, delete: remove, connect: x => call('handheldConnect', x.link.addr), wifi: x => openWifi(x),
+    past: x => { set.hide(); window.RIDpast.open({ by: x.serial, back: () => { set.show(); draw(); } }); },
+    'upd-pick': x => call('hhUpdatePick', x.link.addr), 'upd-go': x => call('hhUpdateStart', x.link.addr), 'upd-cancel': x => call('hhUpdateCancel', x.link.addr),
+    plan: () => cloud.choosePlan()(),
+    sw() { const n = Date.now(); taps = n - tapAt < 1500 ? taps + 1 : 1; tapAt = n; if (taps >= 5) files = true; },
+  };
+  box.addEventListener('click', e => {
     if (e.target.closest('.dd-live')) return;   // its switch, not its row
-    const b = e.target.closest('[data-dd]'), d = e.target.closest('[data-dd-one]');
-    if (d) return openOne(d.dataset.ddOne);
-    if (!b) return;
-    ({ close: hide, back, phone: () => { hide(); window.RIDhh.open(show); }, add: () => go('add', { form: {} }), again: loadList, rename, remove, beep, past: () => { hide(); document.getElementById('settings').classList.add('hidden'); window.RIDpast.open({ by: ui.serial, back: show }); } })[b.dataset.dd]();
+    const at = q => e.target.closest(q), pick = at('[data-dd-pick]'), step = at('[data-dd-step]'), act = at('[data-dd]'), row = at('[data-dd-one]');
+    if (!pick && !step && !act && !row) return;
+    haptic();
+    if (step) {
+      const x = one(), s = x && (settingsOf(x) || []).find(s => s.key === step.dataset.key);
+      if (s) change(x, s.key, Math.max(0, Math.min(100, +s.value + +step.dataset.ddStep)));
+      return;
+    }
+    hold = 0;
+    if (pick) { pairing = pick.dataset.ddPick; ui.addNote = ''; call('handheldConnect', pairing); }
+    else if (row) openOne(row.dataset.ddOne);
+    else { const x = one(); ACTS[act.dataset.dd](x); }
+    draw();
   });
-  root.addEventListener('submit', e => { e.preventDefault(); if (!ui.busy) add(new FormData(e.target)); });
-  root.addEventListener('pointerdown', e => { if (e.target.closest('input[type=range]')) hold = Date.now() + 60000; });   // never redraw under a finger
-  root.addEventListener('pointerup', () => { if (hold) hold = Date.now() + 300; });
-  root.addEventListener('change', e => {
-    const l = e.target.closest('[data-dd-live]');
-    if (l) { RIDlive.set(l.dataset.ddLive, l.checked); hold = Date.now() + 300; setTimeout(draw, 320); return; }   // let the switch slide first
-    const s = e.target.closest('[data-dd-set]'); if (!s) return;
-    hold = 0; change(s.dataset.ddSet, s.type === 'checkbox' ? s.checked : +s.value);
+  box.addEventListener('submit', e => { if (!e.target.dataset.ddForm) return; e.preventDefault(); if (!say.busy) addToAccount(e.target); });
+  // Never redraw under a finger: the tap would be lost, or the slider would jump
+  box.addEventListener('pointerdown', () => { hold = Date.now() + 60000; });
+  for (const t of ['pointerup', 'pointercancel']) addEventListener(t, () => { if (hold) hold = Date.now() + 400; });
+  box.addEventListener('input', e => {
+    const r = e.target.closest('input[type=range][data-dd-set]'), x = r && one(); if (!x) return;
+    if (r.dataset.ddSet === 'led_pct' && linked(x)) change(x, 'led_pct', +r.value); else { want.set(r.dataset.ddSet, { v: +r.value, at: Date.now() }); paint(r.dataset.ddSet, +r.value); }
   });
-  const looking = () => shown && !document.hidden;
-  setInterval(() => { if (looking() && ui.view !== 'add') loadList(); }, LIST_MS);
-  setInterval(() => { if (looking() && ui.view === 'list') draw(); }, 1000);   // the paired one's state, from the phone link
-  setInterval(() => { if (looking() && ui.view === 'one' && (!ui.settings || ui.settings.some(s => s.waitingFor != null))) loadSettings(); }, WAIT_MS);
+  box.addEventListener('change', e => {
+    const l = e.target.closest('[data-dd-live]'), s = e.target.closest('[data-dd-set]'), x = s && one();
+    if (l) { RIDlive.set(l.dataset.ddLive, l.checked); hold = Date.now() + 400; }   // let the switch slide first
+    if (x) { hold = Date.now() + 400; change(x, s.dataset.ddSet, s.type === 'checkbox' ? s.checked : +s.value); }
+  });
+
+  // ------------------------------------------------------------------ one detector's Wi-Fi (spec wifi-1..6). The phone app runs the setup over
+  // Bluetooth; the password typed here goes straight to the drone detector over the paired link and is not kept.
+  const wifi = $('#hh-wifi'), wifiBody = $('#wifi-body');
+  const LOCK = '<svg class="lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2" fill="currentColor"/><path d="M8 11V8a4 4 0 0 1 8 0v3" stroke="currentColor" stroke-width="2" fill="none"/></svg>';
+  let wifiAddr = '', wifiPick = null, wifiAt = 0;
+  const wifiOpen = () => !wifi.classList.contains('hidden');
+  function openWifi(x) { wifiAddr = x.link.addr; wifiAt = Date.now(); wifiPick = null; wifiBody.was = null; call('wifiOpen', wifiAddr); wifi.classList.remove('hidden'); drawWifi(); }
+  function closeWifi() { if (!wifiOpen()) return false; wifi.classList.add('hidden'); call('wifiClose', wifiAddr); return true; }
+  wifi.addEventListener('click', e => { if (e.target === wifi || e.target.closest('[data-close]')) closeWifi(); });
+  function drawWifi() {
+    if (!wifiOpen()) return;
+    if (document.activeElement && document.activeElement.id === 'wifi-pw') return;   // never wipe a password being typed
+    const h = paired().find(l => l.addr === wifiAddr) || {}, w = h.wifi || {}, saved = (h.wifiList && h.wifiList.saved) || [], conn = h.wifiList && h.wifiList.connected, nets = w.networks || [];
+    if ((w.state || 'idle') === 'idle' && Date.now() - wifiAt < 2500) w.state = 'opening';   // the phone hasn't answered yet
+    const msg = (t, c = '') => `<div class="wifi-msg ${c}">${esc(t)}</div>`;
+    let html = '';
+    if (w.state === 'opening') html += msg("Opening the drone detector's Wi-Fi setup…");
+    if (w.state === 'scanning') html += msg('Looking for networks the drone detector can hear…');
+    if (w.state === 'error') html += msg(w.error || 'Something went wrong.', 'bad');
+    if (w.state === 'joining') html += msg(`Joining ${w.joining || ''}…`);
+    if (w.state === 'done' && w.result) html += msg(w.result, /^Connected/.test(w.result) ? 'good' : 'bad');
+    if (saved.length) html += `<div class="sh-section">Saved on the drone detector</div><div class="hh-list">` + saved.map(n =>
+      `<div class="hh-row"><b>${esc(n.ssid)}</b><span>${n.ssid === conn ? 'Connected · ' : ''}<button class="btn" style="height:32px;padding:0 12px;font-size:13px" data-wifi-forget="${esc(n.ssid)}">Forget this network</button></span></div>`).join('') + '</div>';
+    if (wifiPick) {
+      const n = nets.find(x => x.ssid === wifiPick) || { ssid: wifiPick, lock: true };
+      html += `<div class="sh-section">${esc(n.ssid)}</div>` + (n.lock ? '<input id="wifi-pw" class="wifi-pw" type="password" placeholder="Wi-Fi password" autocomplete="off" autocapitalize="off" spellcheck="false">' : '<div class="set-sub">Open network: no password.</div>') +
+        '<div class="set-buttons"><button class="btn" data-wifi="back">Back</button><button class="btn primary" data-wifi="join">Join</button></div>';
+    } else if (w.state === 'list' || w.state === 'done' || nets.length) {
+      html += '<div class="sh-section">Networks the drone detector hears</div><div class="hh-list">' +
+        (nets.length ? nets.map(n => `<button class="hh-row" data-wifi-pick="${esc(n.ssid)}"><b>${n.lock ? LOCK : ''}${esc(n.ssid)}</b><span>${bars(n.rssi)}</span></button>`).join('')
+          : '<div class="set-sub">No 2.4 GHz networks in reach of the drone detector.</div>') + '</div><div class="set-buttons"><button class="btn" data-wifi="rescan">Look again</button></div>';
+    } else if (w.state === 'error' || w.state === 'idle') html += '<div class="set-buttons"><button class="btn" data-wifi="retry">Try again</button></div>';
+    if (wifiBody.was === html) return;
+    wifiBody.innerHTML = wifiBody.was = html;
+    if (wifiPick) setTimeout(() => { const p = $('#wifi-pw'); if (p) p.focus(); }, 50);
+  }
+  wifiBody.addEventListener('click', e => {
+    const p = e.target.closest('[data-wifi-pick]'), f = e.target.closest('[data-wifi-forget]'), b = e.target.closest('[data-wifi]');
+    if (!p && !f && !b) return;
+    haptic();
+    if (p) wifiPick = p.dataset.wifiPick;
+    else if (f) {
+      const to = { link: { addr: wifiAddr } };
+      if (confirm(`Forget ${f.dataset.wifiForget} on the drone detector?`)) { command(to, { cmd: 'wifi.forget', ssid: f.dataset.wifiForget }); setTimeout(() => command(to, { cmd: 'wifi.list' }), 600); }
+    } else {
+      const a = b.dataset.wifi;
+      if (a === 'rescan') call('wifiRescan', wifiAddr);
+      else if (a === 'retry') call('wifiOpen', wifiAddr);
+      else if (a === 'join') { const pw = $('#wifi-pw'); call('wifiJoin', wifiAddr, wifiPick, pw ? pw.value : ''); if (pw) pw.value = ''; }
+      wifiPick = a === 'back' || a === 'join' ? null : wifiPick;
+      if (document.activeElement) document.activeElement.blur();
+    }
+    wifiBody.was = null; drawWifi();
+  });
+
+  const looking = () => !!set.page() && !document.hidden;
+  setInterval(() => { if (set.page() || onPage) draw(); }, 1000);
+  setInterval(() => { if (!document.hidden && set.page() !== 'add') loadList(); }, LIST_MS);   // the header needs it on the map too
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - ui.at > 15000) loadList(); });
+  setInterval(() => { if (looking() && set.page() === 'hh' && (!ui.settings || ui.settings.some(s => s.waitingFor != null))) loadSettings(); }, WAIT_MS);
 
   return {
-    open() { go('list'); show(); loadList(); },
-    /** For the paired one's Bluetooth page: is it in the account, and open its account page. */
-    has: serial => !!serial && (ui.all || []).some(h => h.serial === serial),
-    openOne(serial) { show(); openOne(serial); },
-    back,
-    /** Their role in the account may have changed. */
-    changed: draw,
+    /** cloud.js: { ask, tell, signedIn, hasPlan, offline, canChange, look, signIn(then) } */
+    cloud(c) { cloud = c; draw(); },
+    /** Called with every state from the phone app. */
+    tick: draw,
+    /** The whole list, from the map's "Live view is off" note. */
+    open() { set.open('main'); set.open('mine'); draw(); },
+    /** Their role in the account, or being signed in, may have changed. */
+    changed() { if (signedIn() && !ui.all) loadList(); draw(); },
+    closeWifi, reach,
     /** For "Past flights" (app.js): the account's drone detectors, and the flights they sent to the cloud. */
     ready: () => signedIn() && hasPlan(), list: () => ui.all || [], load: loadList,
-    flights: (serial, before) => ask('drones.history', { limit: 100, ...(serial ? { serial } : {}), ...(before ? { before } : {}) }),
+    flights: (serial, before) => cloud.ask('drones.history', { limit: 100, ...(serial ? { serial } : {}), ...(before ? { before } : {}) }),
     track,
     /** Signed out: nothing of the account stays on the screen or in memory. */
-    forget() { ui = fresh(); turn++; asking++; hide(); card.innerHTML = drawn = ''; },
+    forget() { ui = fresh(); say = { note: '', beep: '', busy: '' }; turn++; asking++; hold = 0; draw(); },
   };
-};
+})();
