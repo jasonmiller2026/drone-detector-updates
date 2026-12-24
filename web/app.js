@@ -2907,6 +2907,34 @@
     box.addEventListener('click', e => { if (e.isTrusted && performance.now() < noClick) { e.stopPropagation(); e.preventDefault(); } }, true);
   }
   for (const id of ['#settings', '#imagery', '#hh-wifi', '#report']) swipeAway($(id));
+
+  // ---------- typing: the cards move up on top of the phone's keyboard (spec see-29)
+  // An iPhone, and some versions of Android's web view, shrink and may slide the part of the page that shows (visualViewport).
+  // Elsewhere Android says how tall its keyboard is (RID.setKeyboard, MainActivity.kt). Either way .typing puts the cards inside what is left.
+  const vv = window.visualViewport, root = document.documentElement;
+  const typingBox = () => { const f = document.activeElement; return f && f.matches('textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="range"])') ? f : null; };
+  let keyboard = 0, kbWas = '';
+  function fitKeyboard() {
+    let top = 0, h = keyboard;
+    if (vv && vv.scale < 1.01 && (h || typingBox()) && root.clientHeight - vv.height > 80) { top = Math.max(0, vv.offsetTop); h = root.clientHeight - vv.height - top; }
+    const up = h > 0 && h + top > 80, now = up ? Math.round(top) + ' ' + Math.round(h) : '';
+    if (now === kbWas) return;
+    kbWas = now;
+    root.style.setProperty('--kb-top', (up ? Math.round(top) : 0) + 'px');
+    root.style.setProperty('--kb', (up ? Math.round(h) : 0) + 'px');
+    root.classList.toggle('typing', up);
+    if (up) setTimeout(showBox, 230); else if (window.scrollY) window.scrollTo(0, 0);
+  }
+  function showBox() {   // the box being typed in, and the button under it, scroll into sight inside their card
+    const f = typingBox(), body = f && f.closest('.modal-body');
+    if (!body || !kbWas) return;
+    const r = f.getBoundingClientRect(), b = body.getBoundingClientRect(), label = Math.max(4, Math.min(36, b.height - r.height - 8));
+    const low = r.bottom + 72 - b.bottom, high = b.top + label - r.top;   // its label shows too where there is room
+    if (low > 0) body.scrollTop += Math.min(low, -high); else if (high > 0) body.scrollTop -= high;
+  }
+  if (vv) { vv.addEventListener('resize', fitKeyboard); vv.addEventListener('scroll', fitKeyboard); }
+  document.addEventListener('focusin', () => { if (kbWas) setTimeout(showBox, 0); });
+  document.addEventListener('transitionend', e => { if (e.propertyName === 'padding-bottom' && e.target.matches('.modal')) showBox(); });   // the card has stopped moving
   if (!A) { $('#set-rider')?.classList.add('hidden'); $('#set-phone')?.classList.add('hidden'); }   // both need the phone app's radios
   // what the phone's own radios can hear, under the "Phone's own radios" switch
   function phoneCaps(p) {
@@ -3576,6 +3604,7 @@
       document.documentElement.style.setProperty('--safe-bottom', b + 'px');
       setSheet(S.sheet);
     },
+    setKeyboard(h) { keyboard = h; fitKeyboard(); },   // Android: how much of the screen its keyboard covers, 0 when it is away
     select(id) { if (S.rp) stopReplay(true); select('drone', id, true); },
     back() {
       if (window.RIDmine && RIDmine.closeWifi()) return true;
