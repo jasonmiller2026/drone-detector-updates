@@ -37,7 +37,15 @@ svg { display: block; }
 .hidden { display: none !important; }
 
 body { position: fixed; inset: 0; }
-#map { position: absolute; inset: 0; }
+#map { position: absolute; inset: 0; isolation: isolate; }
+/* Google's map lies under ours; only its name and credits come up above it, clear of the card at the bottom (google.js) */
+#gmap { position: absolute !important; inset: 0; z-index: auto !important; }
+#gmap .gm-style { z-index: auto !important; }
+#gmap .g-credit { left: 76px !important; right: auto !important; max-width: calc(100vw - var(--in, 0px) - 144px); }   /* beside Google's name: the buttons on the right would cover it */
+#gmap .g-credit .gm-style-cc, #gmap .g-credit .gm-style-cc > :last-child, #gmap .g-credit .gm-style-cc > :last-child * { height: auto !important; white-space: normal !important; }
+#gmap .g-mark { z-index: 1000001 !important; transform: translate(var(--in, 0px), calc(-1 * var(--up, 0px))); transition: transform .3s; }
+.g-only, body.google .no-g, body.google #imagery .img-opt { display: none; }
+body.google .g-only { display: block; }
 #map .maplibregl-canvas-container, #map .maplibregl-canvas { touch-action: none; }   /* else the browser cuts short a one-finger drag while the 3D camera is locked on a drone */
 .maplibregl-canvas { outline: none; }
 .maplibregl-ctrl-top-left { top: calc(var(--safe-top) + 74px); }
@@ -452,8 +460,6 @@ body { letter-spacing: -.1px; }
 .set-key { padding: 13px 2px; border-bottom: 1px solid var(--line); }
 .set-key input { width: 100%; margin-top: 9px; font: inherit; font-size: 14px; color: var(--text); background: rgba(255,255,255,.07); border: 0; border-radius: 14px; padding: 11px 13px;
   box-shadow: inset 0 1px 2px rgba(0,0,0,.35), inset 0 0 0 1px rgba(255,255,255,.1); outline: none; user-select: text; -webkit-user-select: text; }
-.google-mark { position: absolute; z-index: 8; left: 14px; bottom: calc(var(--safe-bottom) + 132px); font: 700 15px/1 "Product Sans", Roboto, system-ui, sans-serif;
-  color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.8); letter-spacing: -.2px; pointer-events: none; }
 
 /* v0.1.7: every drone has its own color (green, blue, red, orange, yellow, then purple...) shared by its pilot, line and path */
 :root { --dc: #3b82f6; }

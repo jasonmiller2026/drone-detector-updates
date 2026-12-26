@@ -233,9 +233,13 @@
     get(k) { try { return JSON.parse(localStorage.getItem('rid.' + k)); } catch (e) { return null; } },
     set(k, v) { try { localStorage.setItem('rid.' + k, JSON.stringify(v)); } catch (e) { } },
   };
-  S.base = store.get('base') || 'latest';
+  S.base = store.get('base') || 'latest'; if (S.base === 'google') S.base = 'latest';
+  try { localStorage.removeItem('rid.gkey'); localStorage.removeItem('rid.gsession'); } catch (e) { }   // a key someone once pasted here
   S.hist = store.get('hist');
   S.histList = [];
+  // Google's satellite map under this one (google.js), when the app carries a key for it; else the photos below
+  const GM = window.RIDgoogle({ key: (A && typeof A.mapsKey === 'function' && A.mapsKey()) || '', log, changed: () => { if (!S.mapReady) return; applyBase(); apply3d(); if (S.st) renderMap(); } });
+  const under = { visibility: GM.on ? 'none' : 'visible' };
   const map = new maplibregl.Map({
     container: 'map',
     style: {
@@ -254,12 +258,12 @@
       },
       glyphs: mapUrl('https://fonts.openmaptiles.org/{fontstack}/{range}.pbf'),
       layers: [
-        { id: 'bg', type: 'background', paint: { 'background-color': '#0a0d12' } },
-        { id: 'sat', type: 'raster', source: 'sat', paint: { 'raster-fade-duration': 150 } },
+        { id: 'bg', type: 'background', layout: { ...under }, paint: { 'background-color': '#0a0d12' } },
+        { id: 'sat', type: 'raster', source: 'sat', layout: { ...under }, paint: { 'raster-fade-duration': 150 } },
         { id: 'osip', type: 'raster', source: 'osip', layout: { visibility: 'none' }, paint: { 'raster-fade-duration': 150 } },
         { id: 'usgs', type: 'raster', source: 'usgs', layout: { visibility: 'none' }, paint: { 'raster-fade-duration': 150 } },   // 3D topo look (applyLook)
-        { id: 'roads', type: 'raster', source: 'roads', paint: { 'raster-opacity': 0.85 } },
-        { id: 'places', type: 'raster', source: 'places' },
+        { id: 'roads', type: 'raster', source: 'roads', layout: { ...under }, paint: { 'raster-opacity': 0.85 } },
+        { id: 'places', type: 'raster', source: 'places', layout: { ...under } },
       ],
     },
     center: [-81.12, 40.44], zoom: 11,   // the demo flight's area, until the user's own location comes in
@@ -290,6 +294,8 @@
   };
   new ResizeObserver(fitMap).observe(mapBox);
   window.RIDmap = map;   // for debugging over USB (chrome://inspect)
+  window.RIDgm = GM;
+  GM.attach(map);
   // property lines and owner names (parcels.js); pip and toast are function declarations further down
   const PARCELS = window.RIDparcels({ map, store, esc, log, toast, haptic, pip });
   window.RIDland = PARCELS;   // for checking over USB
@@ -392,7 +398,7 @@
       if (!camLocked()) return map.easeTo(o);
       CAM.zoom = o.zoom; CAM.glide = { ms: o.duration, to: { pitch: o.pitch, bearing: o.bearing } };
     };
-    if (was) return tilt();
+    if (was || GM.on) return tilt();   // Google's ground is flat: nothing to wait for
     CAM.easeUntil = Infinity;
     let done = false;
     const go = () => { if (!done) { done = true; tilt(); } };
@@ -428,13 +434,13 @@
     const t = map.transform;
     for (const [id, m] of mk.drone) {
       const d = S.st && S.st.drones.find(x => x.id === id);
-      if (!S.mode3d || !map.terrain || !d || !hasPos(d) || typeof t.coordinatePoint !== 'function') {
+      if (!S.mode3d || !(map.terrain || GM.on) || !d || !hasPos(d) || typeof t.coordinatePoint !== 'function') {
         if (m.lifted) { m.marker.setOffset([0, 0]); m.lifted = false; }
         continue;
       }
       try {
         const ll = maplibregl.LngLat.convert([d.lon, d.lat]), mc = maplibregl.MercatorCoordinate.fromLngLat(ll);
-        const ground = map.terrain.getElevationForLngLatZoom(ll, t.tileZoom) || 0, tg = takeoffGround(d);
+        const ground = GM.on ? 0 : map.terrain.getElevationForLngLatZoom(ll, t.tileZoom) || 0, tg = GM.on ? 0 : takeoffGround(d);
         const top = Math.max(ground + 1, tg != null ? tg + Math.max(0, d.height || 0) : ground + Math.max(1, d.height || 0));   // height is above takeoff
         const p0 = t.coordinatePoint(mc, ground, t.pixelMatrix3D), p1 = t.coordinatePoint(mc, top, t.pixelMatrix3D);
         m.marker.setOffset([p1.x - p0.x, p1.y - p0.y]);
@@ -709,6 +715,7 @@
     if (!S.mode3d || !map.getLayer('path3d') || !S.st) { PATH3D.count = 0; PATH3D.pending = null; return; }
     const V = [], I = [], CV = [], CI = [];
     const groundOf = (lon, lat) => {
+      if (GM.on) return 0;
       let g = null;
       try { if (map.terrain) g = map.terrain.getElevationForLngLatZoom(maplibregl.LngLat.convert([lon, lat]), map.transform.tileZoom); } catch (e) { }
       if (g == null || g === 0) g = groundAt(lat, lon);
@@ -720,7 +727,7 @@
       if (!r || r.P.length < 2) continue;
       let P = r.P;
       if (P.length > 1500) { const st = Math.ceil(P.length / 1500), Q = []; for (let i = 0; i < P.length; i += st) Q.push(P[i]); if (Q[Q.length - 1] !== P[P.length - 1]) Q.push(P[P.length - 1]); P = Q; }
-      const g0 = groundOf(d.lon, d.lat), tg = takeoffGround(d);
+      const g0 = groundOf(d.lon, d.lat), tg = GM.on ? 0 : takeoffGround(d);
       if (g0 == null) continue;   // terrain not loaded yet: wait rather than draw the path at sea level
       const hexToRgb = h => { const n = parseInt(h.slice(1), 16); return [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]; };
       const col = isLive(d) ? hexToRgb(dcol(d)) : [0.58, 0.64, 0.72];
@@ -1053,9 +1060,8 @@
     try {
       // stop any camera glide first: turning terrain on mid-glide made MapLibre 4.7.1 throw in the next animation frame
       // (no elevation centre for that glide) and the whole map froze half-tilted (tap a drone, then 3D view straight away)
-      if ((S.mode3d && !map.getTerrain()) || (!S.mode3d && map.getTerrain())) map.stop();
-      if (S.mode3d && !map.getTerrain()) map.setTerrain({ source: 'dem', exaggeration: 1 });
-      if (!S.mode3d && map.getTerrain()) map.setTerrain(null);
+      const hills = S.mode3d && !GM.on;   // Google's photos lie flat
+      if (hills !== !!map.getTerrain()) { map.stop(); map.setTerrain(hills ? { source: 'dem', exaggeration: 1 } : null); }
     } catch (e) { log('JS', 'terrain: ' + e); }
     for (const id of ['shadow', 'stalk', 'trail3d', 'drone3d']) map.setLayoutProperty(id, 'visibility', S.mode3d ? 'visible' : 'none');
     // in 3D only the floating path shows (no second copy on the ground)
@@ -1069,7 +1075,7 @@
   // vs fields). Jason chose "Satellite + topo option": 3D keeps the satellite photo by default, with the USGS topo map (green woods,
   // contours, water, road names) as an option. 2D always shows the photo. Saved on this phone as rid.look3d.
   S.look3d = store.get('look3d') === 'topo' ? 'topo' : 'sat';
-  const topoOn = () => (S.mode3d && S.look3d === 'topo') || S.offline;   // no data: the saved topo map, flat or 3D (offline-4)
+  const topoOn = () => (S.mode3d && S.look3d === 'topo' && !GM.on) || S.offline;   // no data: the saved topo map, flat or 3D (offline-4)
   function applyLook() {
     if (!S.mapReady) return;
     try {
@@ -1080,7 +1086,8 @@
   }
   function applyLabels() {
     if (!S.mapReady) return;
-    for (const id of ['roads', 'places']) map.setLayoutProperty(id, 'visibility', S.settings.labels && !topoOn() ? 'visible' : 'none');
+    for (const id of ['roads', 'places']) map.setLayoutProperty(id, 'visibility', S.settings.labels && !topoOn() && !GM.on ? 'visible' : 'none');
+    GM.setLabels(S.settings.labels);
   }
 
   // ------------------------------------------------------------------ imagery: latest, Ohio leaf-off, history by date
@@ -1100,52 +1107,12 @@
     map.addLayer({ id: 'hist', type: 'raster', source: 'hist' }, 'usgs');
     applyLook();
   }
-  // ---------- Google satellite through Google's official Map Tiles API (your own key, kept on the phone)
-  const GOOG = { key: store.get('gkey') || '', session: store.get('gsession'), shown: null };
-  async function googleSession() {
-    if (!GOOG.key) throw new Error('No Google Maps key yet. Paste it in Settings.');
-    const s = GOOG.session;
-    if (s && s.key === GOOG.key && s.expiry * 1000 > Date.now() + 3600e3) return s.token;
-    const r = await fetch('https://tile.googleapis.com/v1/createSession?key=' + encodeURIComponent(GOOG.key), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mapType: 'satellite', language: 'en-US', region: 'US' }) });
-    const j = await r.json();
-    if (!j.session) throw new Error((j.error && j.error.message) || 'Google did not start a map session');
-    GOOG.session = { token: j.session, expiry: +j.expiry, key: GOOG.key };
-    store.set('gsession', GOOG.session);
-    return j.session;
-  }
-  const googleUrl = token => `https://tile.googleapis.com/v1/2dtiles/{z}/{x}/{y}?session=${token}&key=${encodeURIComponent(GOOG.key)}`;
-  async function setGoogle() {
-    try {
-      const url = googleUrl(await googleSession());
-      if (S.base !== 'google') return;
-      if (map.getLayer('goog') && GOOG.shown === url) return;
-      if (map.getLayer('goog')) map.removeLayer('goog');
-      if (map.getSource('goog')) map.removeSource('goog');
-      map.addSource('goog', { type: 'raster', tiles: [url], tileSize: 256, maxzoom: 21, attribution: 'Imagery © Google' });
-      map.addLayer({ id: 'goog', type: 'raster', source: 'goog' }, 'usgs');
-      GOOG.shown = url;
-      applyLook();
-      $('#google-mark').classList.remove('hidden');
-    } catch (e) {
-      toast(esc(String(e.message || e)), 7000);
-      log('GOOGLE', String(e.message || e));
-      S.base = 'latest'; store.set('base', S.base); applyBase();
-    }
-  }
   function applyBase() {
     if (!S.mapReady) return;
     if (S.base === 'hist' && !S.hist) S.base = 'latest';
-    if (S.base === 'google') setGoogle();
-    else {
-      if (map.getLayer('goog')) map.removeLayer('goog');
-      if (map.getSource('goog')) map.removeSource('goog');
-      GOOG.shown = null;
-      $('#google-mark').classList.add('hidden');
-    }
-    map.setLayoutProperty('osip', 'visibility', S.base === 'ohio' ? 'visible' : 'none');
-    if (S.base === 'hist') { if (!map.getLayer('hist') || S.histShown !== S.hist.url) { setHist(S.hist); S.histShown = S.hist.url; } }
+    const show = (id, on) => map.setLayoutProperty(id, 'visibility', on && !GM.on ? 'visible' : 'none');   // Google's rules: no other map with it
+    show('bg', true); show('sat', true); show('osip', S.base === 'ohio');
+    if (S.base === 'hist' && !GM.on) { if (!map.getLayer('hist') || S.histShown !== S.hist.url) { setHist(S.hist); S.histShown = S.hist.url; } }
     else if (map.getLayer('hist')) { map.removeLayer('hist'); map.removeSource('hist'); S.histShown = null; }
     markImagery();
   }
@@ -1199,15 +1166,6 @@
     $('#imagery [data-thumb="look-sat"]').src = tileUrl(IMG.latest, 15, lx, ly);
     $('#imagery [data-thumb="look-topo"]').src = tileUrl(IMG.usgs, 15, lx, ly);
     const oh = inOhio(c.lat, c.lng);
-    const gT = $('#imagery [data-thumb="google"]');
-    if (GOOG.key) {
-      $('#cap-google').textContent = 'Google satellite, usually the newest photos';
-      googleSession().then(t => { gT.style.visibility = ''; gT.src = tileUrl(googleUrl(t), 16, tx, ty); })
-        .catch(e => { $('#cap-google').textContent = String(e.message || e); gT.style.visibility = 'hidden'; });
-    } else {
-      gT.style.visibility = 'hidden';
-      $('#cap-google').textContent = 'Add your Google Maps API key in Settings to use this.';
-    }
     const ohT = $('#imagery [data-thumb="ohio"]');
     ohT.style.visibility = oh ? '' : 'hidden';
     if (oh) ohT.src = tileUrl(IMG.ohio, 16, tx, ty);
@@ -1254,7 +1212,7 @@
   }
 
   const imgModal = $('#imagery');
-  $('#btn-layers').addEventListener('click', () => { haptic(); markImagery(); imgModal.classList.remove('hidden'); imgModal.querySelector('.modal-body').scrollTop = 0; loadImagery(); });
+  $('#btn-layers').addEventListener('click', () => { haptic(); markImagery(); imgModal.classList.remove('hidden'); imgModal.querySelector('.modal-body').scrollTop = 0; if (!GM.have) loadImagery(); });
   imgModal.addEventListener('click', e => {
     if (e.target === imgModal || e.target.closest('[data-close]')) { imgModal.classList.add('hidden'); return; }
     const lk = e.target.closest('[data-look]');
@@ -1264,7 +1222,6 @@
       return;
     }
     const b = e.target.closest('[data-base]'), h = e.target.closest('[data-num]');
-    if (b && b.dataset.base === 'google' && !GOOG.key) { toast('Paste your Google Maps API key in Settings first.'); return; }
     if (b) { S.base = b.dataset.base; }
     else if (h) {
       const it = S.histList.find(x => x.num === +h.dataset.num);
@@ -2039,14 +1996,19 @@
     if (g != null) TOG.set(d.id, g);
     return g;
   }
-  /** Sea-level height (m) of the drone in the 3D scene, and its height above the ground under it. */
+  /** Where the drone stands in the 3D scene (m): over Google's flat ground it is simply its height. */
   function droneZ(d, lat, lon, h) {
+    if (!GM.on) return realZ(d, lat, lon, h);
+    const z = Math.max(0, h || 0); return { z, above: Math.max(0.5, z), ground: 0 };
+  }
+  /** Sea-level height (m) of the drone, and its height above the ground under it. */
+  function realZ(d, lat, lon, h) {
     const gU = groundOf3d(lat, lon), tg = takeoffGround(d), hh = Math.max(0, h || 0);
     const z = tg != null ? tg + hh : (gU != null ? gU + hh : null);
     return { z, above: z != null && gU != null ? Math.max(0.5, z - gU) : Math.max(0.5, hh), ground: gU };
   }
   function lookFrom(obs, d) {   // where to look from obs toward the drone
-    const gO = groundOf3d(obs.lat, obs.lon), Z = droneZ(d, d.lat, d.lon, d.height);
+    const gO = groundOf3d(obs.lat, obs.lon), Z = realZ(d, d.lat, d.lon, d.height);
     const D = dist(obs.lat, obs.lon, d.lat, d.lon), brg = bearing(obs.lat, obs.lon, d.lat, d.lon);
     const up = gO != null && Z.z != null ? Z.z - (gO + 1.6) : null;
     return { D, brg, up, elev: up != null ? Math.atan2(up, Math.max(1, D)) * 180 / Math.PI : null, gO, Z };
@@ -2064,6 +2026,7 @@
   }
   function povCamera(obs, d) {   // "From me" / "From pilot": a raised camera 30 m behind the observer, aimed so the drone sits in view
     const L = lookFrom(obs, d);
+    if (GM.on) { L.gO = 0; L.Z = droneZ(d, d.lat, d.lon, d.height); }
     if (L.D < 8 || L.gO == null || L.Z.z == null) return null;
     const back = off(obs.lat, obs.lon, -Math.sin(rad(L.brg)) * 30, -Math.cos(rad(L.brg)) * 30);
     // room above the screen's working centre (between the header and the sheet) as an angle: put the drone about half way up it
@@ -2100,8 +2063,9 @@
   /** Aim the camera at a point in the air. _elevationFreeze and _getTransformForUpdate are MapLibre 4.7.1's own: recheck if it is updated. */
   function camPut(v) {
     map.stop();
-    map._elevationFreeze = true; map._getTransformForUpdate().elevation = v.z;
     CAM.held = true;
+    if (GM.on) { const o = GM.flat(v); GM.limit(o.zoom); map.jumpTo(o); return; }
+    map._elevationFreeze = true; map._getTransformForUpdate().elevation = v.z;
     map.jumpTo({ center: v.c, zoom: v.zoom, bearing: v.b, pitch: v.p, padding: v.pad });
   }
   /** Give the map back aimed at the ground, with the view unchanged (what MapLibre does after a pinch). */
@@ -2226,7 +2190,7 @@
       b.disabled = (CAM_LOCKED.includes(m) || m === 'spin') && !has;
       if (m === 'spin') b.classList.toggle('hidden', CAM.mode !== 'orbit');
     }
-    camHint(); placeCam();
+    camHint(); placeCam(); placeMarks();
   }
   function placeCam() {
     const bar = $('#cam3d'); if (!bar || bar.classList.contains('hidden')) return;
@@ -2235,6 +2199,12 @@
     let top = sheetTop();
     if (sheet._ty != null) top += sheet._ty - new DOMMatrix(getComputedStyle(sheet).transform).m42;
     bar.style.bottom = Math.round(window.innerHeight - top + 10) + 'px';
+  }
+  /** Google's name and credits stay clear of the card at the bottom, and of the 3D buttons above it. */
+  function placeMarks() {
+    if (sheet.offsetWidth < mapBox.clientWidth * .8) return GM.lift(0, sheet.offsetLeft + sheet.offsetWidth);   // a phone on its side: the card stands on the left
+    const bar = $('#cam3d'), low = window.innerHeight - (sheet.offsetTop + (sheet._ty || 0));
+    GM.lift(Math.min(low + (S.mode3d && bar && !bar.classList.contains('hidden') ? bar.offsetHeight + 10 : 0), window.innerHeight * .7));
   }
   $('#cam3d').addEventListener('click', e => {
     const b = e.target.closest('[data-cam]'); if (!b || b.disabled) return;
@@ -2265,7 +2235,7 @@
   // north and tilt buttons (shown in 3D)
   const camTurnTo = (to, ms) => { if (camLocked()) CAM.glide = { ms, to }; else map.easeTo({ ...to, duration: ms }); };
   $('#btn-north').addEventListener('click', () => { haptic(); camTurnTo({ bearing: 0 }, 400); });
-  const tilt = step => { haptic(); const g = CAM.glide, p = g && g.to && g.to.pitch != null ? g.to.pitch : map.getPitch(); camTurnTo({ pitch: clampN(p + step, 20, 80) }, 260); };
+  const tilt = step => { haptic(); const g = CAM.glide, p = g && g.to && g.to.pitch != null ? g.to.pitch : map.getPitch(); camTurnTo({ pitch: clampN(p + step, 20, GM.on ? GM.maxTilt(map.getZoom()) : 80) }, 260); };
   $('#btn-tiltup').addEventListener('click', () => tilt(12));
   $('#btn-tiltdn').addEventListener('click', () => tilt(-12));
   const turnNorth = () => { const n = $('#btn-north svg'); if (n) n.style.transform = `rotate(${-map.getBearing()}deg)`; };
@@ -2296,7 +2266,7 @@
   // Android's navigation buttons with rounded corners instead of showing through behind them.
   const placeSheet = y => {
     for (const el of [sheet, sheetBlur]) { el.style.transform = `translateY(${y}px)`; el.style.clipPath = `inset(0 0 ${y}px 0 round 30px)`; }
-    sheet._ty = y; placeCam();
+    sheet._ty = y; placeCam(); placeMarks();
   };
   function setSheet(name) {
     if (S.sheet !== name && name !== 'free' && !dragging()) haptic();   // one light tick per snap
@@ -3083,7 +3053,7 @@
     try { if (A && A.updateStatus) renderUpdate(JSON.parse(A.updateStatus())); } catch (e) { }
     const v = A ? A.version() : 'browser preview', lp = A ? A.logsPath() : '';
     $('#upd-ver').textContent = `Version ${v}`;
-    $('#set-foot').innerHTML = `${lp ? 'Logs: ' + esc(lp) + '<br>' : ''}Imagery © Esri, Maxar, Earthstar Geographics · Terrain: Mapzen / AWS · Aircraft: adsb.lol`;
+    $('#set-foot').innerHTML = `${lp ? 'Logs: ' + esc(lp) + '<br>' : ''}${GM.have ? 'Satellite map by Google (<a href="https://maps.google.com/help/terms_maps/" target="_blank">Google Maps terms</a>, <a href="https://policies.google.com/privacy" target="_blank">Google privacy policy</a>)' : 'Imagery © Esri, Maxar, Earthstar Geographics'} · Terrain: Mapzen / AWS · Aircraft: adsb.lol`;
   }
   // ------------------------------------------------------------------ maps with no signal (spec use-maps-with-no-signal.md)
   // Native side: OfflineMaps.kt (iPhone: OfflineMaps.swift) keeps the saved areas and answers the map's topo, terrain and font requests from them.
@@ -3097,7 +3067,7 @@
   function renderOffline() {
     const o = offlineSt();
     const off = !!(o && o.online === false);
-    if (off !== S.offline) { S.offline = off; applyLook(); log('MAP', off ? 'no data: showing the saved topo map' : 'data back'); }
+    if (off !== S.offline) { S.offline = off; GM.setOffline(off); applyLook(); log('MAP', off ? 'no data: showing the saved topo map' : 'data back'); }
     const chip = $('#net-chip');
     if (!off) chip.classList.add('hidden');
     else {
@@ -3193,17 +3163,6 @@
     const btn = e.target.closest('[data-theme-opt]'); if (!btn) return;
     const v = btn.dataset.themeOpt === 'light' ? 18 : 78;
     $('#glass-slider').value = v; applyTone(v); store.set('glassTone', v); haptic();
-  });
-  const gkeyRow = () => { $('#gkey-sub').textContent = GOOG.key ? 'Your Google Maps key is saved' : 'Use your own Google Maps key'; };
-  gkeyRow();
-  $('#gkey').value = GOOG.key ? '••••••••' + GOOG.key.slice(-4) : '';
-  $('#gkey').addEventListener('change', e => {
-    const v = e.target.value.trim();
-    if (v.startsWith('••••')) return;
-    GOOG.key = v; GOOG.session = null; store.set('gkey', v); store.set('gsession', null); gkeyRow();
-    e.target.value = v ? '••••••••' + v.slice(-4) : '';
-    toast(v ? 'Google key saved. Pick "Google satellite" under the layers button.' : 'Google key removed.');
-    if (S.base === 'google') applyBase();
   });
   $('#btn-reconnect').addEventListener('click', () => { if (A) A.reconnect(); haptic(); });
   // ---------- over-the-air updates (GitHub)

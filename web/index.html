@@ -72,7 +72,6 @@
 </div>
 
 <div id="toast" class="toast glass hidden"></div>
-<div id="google-mark" class="google-mark hidden">Google</div>
 
 <div id="banner" class="banner glass hidden">
   <div class="banner-icon"><img src="img/drone_live.png" alt=""></div>
@@ -122,7 +121,6 @@
       <section class="set-card grp"><h3 class="grp-h"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4 3.500 6.500v13L9 17l6 2.500 5.500-2.500V4L15 6.500 9 4zM9 4v13M15 6.500v13"/></svg>Map</h3>
         <button class="set go" data-go="map"><div><div class="set-name">Shown on the map</div><div class="set-sub">Airspace, property lines and wind</div></div><svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <button class="set go hidden" id="row-areas" data-go="areas"><div><div class="set-name">Saved areas</div><div class="set-sub" id="areas-sub">Maps for when there is no signal</div></div><svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-        <button class="set go" data-go="google"><div><div class="set-name">Google satellite</div><div class="set-sub" id="gkey-sub">Use your own Google Maps key</div></div><svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </section>
       <section class="set-card grp"><h3 class="grp-h"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6.500" y="2.500" width="11" height="19" rx="2.800"/><path d="M11 18.300h2"/></svg>App</h3>
         <button class="set go" data-go="look"><div><div class="set-name">Appearance</div><div class="set-sub">Dark or light panels, and the glass</div></div><svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
@@ -176,13 +174,6 @@
     <div class="set-page hidden" data-page="areas" data-title="Saved areas">
       <div class="set-card" id="areas-card"></div>
     </div>
-    <div class="set-page hidden" data-page="google" data-title="Google satellite">
-      <div class="set-card">
-        <div class="set-key"><div class="set-name">Google Maps API key</div>
-        <div class="set-sub">For Google satellite imagery (Google Map Tiles API). Saved only on this phone.</div>
-        <input id="gkey" type="password" placeholder="Paste your key here" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
-      </div>
-    </div>
     <div class="set-page hidden" data-page="look" data-title="Appearance">
       <div class="set-card">
         <div class="set set-static"><div><div class="set-name">Appearance</div><div class="set-sub">Dark or light panels</div></div>
@@ -230,13 +221,12 @@
     <div class="grab"><span></span></div>
     <div class="modal-head"><div class="modal-title">Map imagery</div><button class="icon-btn plain" data-close aria-label="Close">✕</button></div>
     <div class="modal-body">
+    <div class="g-only set-sub" style="padding:2px 4px 6px">Satellite photos with road and place names, from Google. <span class="needs-data">Needs data</span></div>
     <button class="img-opt" data-base="latest"><img class="thumb" data-thumb="latest" alt="">
       <div class="img-txt"><div class="set-name">Satellite · latest <span class="needs-data">Needs data</span></div><div class="set-sub" id="cap-latest">Esri World Imagery, newest available</div></div><span class="radio"></span></button>
-    <button class="img-opt" data-base="google"><img class="thumb" data-thumb="google" alt="">
-      <div class="img-txt"><div class="set-name">Google satellite <span class="needs-data">Needs data</span></div><div class="set-sub" id="cap-google">Add your Google Maps API key in Settings to use this.</div></div><span class="radio"></span></button>
     <button class="img-opt" data-base="ohio"><img class="thumb" data-thumb="ohio" alt="">
       <div class="img-txt"><div class="set-name">Ohio leaf-off · 3–6 inch <span class="pill leaf">LEAF-OFF</span> <span class="needs-data">Needs data</span></div><div class="set-sub" id="cap-ohio">Statewide aerial photos (OSIP III, 2017–2024). Sharpest close-up; Ohio only.</div></div><span class="radio"></span></button>
-    <div class="sh-section">3D view</div>
+    <div class="sh-section no-g">3D view</div>
     <button class="img-opt" data-look="sat"><img class="thumb" data-thumb="look-sat" alt="">
       <div class="img-txt"><div class="set-name">Satellite photo</div><div class="set-sub">The imagery picked above, draped over the hills.</div></div><span class="radio"></span></button>
     <button class="img-opt" data-look="topo"><img class="thumb" data-thumb="look-topo" alt="">
@@ -249,14 +239,15 @@
     <div class="set-sub" style="padding:2px 4px 4px">Save the topo map and terrain of the area on screen, up to 25 x 25 mi, to use where there is no data. Satellite photos can't be saved.</div>
     <div class="set-buttons" style="margin:8px 0 6px"><button class="btn" id="btn-save-area">Save this area for no signal</button></div>
     <div class="set-sub" id="save-area-prog" style="padding:0 4px 8px"></div>
-    <div class="sh-section">Imagery history here <span class="needs-data">Needs data</span></div>
-    <div id="hist-list"></div>
+    <div class="sh-section no-g">Imagery history here <span class="needs-data">Needs data</span></div>
+    <div id="hist-list" class="no-g"></div>
     </div>
   </div>
 </div>
 
 <script src="vendor/maplibre-gl.js"></script>
 <script src="parcels.js"></script>
+<script src="google.js"></script>
 <script src="app.js"></script>
 <script src="detectors.js"></script>
 <script src="people.js"></script>
