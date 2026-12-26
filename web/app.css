@@ -753,13 +753,18 @@ html, body { font-family: Inter, system-ui, -apple-system, Roboto, sans-serif; f
    come directly out of the back of the drone") */
 .maplibregl-marker.m-drone, .maplibregl-marker.m-pilot, .maplibregl-marker.m-me, .maplibregl-marker.m-ac, .maplibregl-marker.m-det, .maplibregl-marker.m-scan { position: absolute; top: 0; left: 0; }
 .m-pilot, .m-ac { z-index: 1; }
+/* zoomed out, the icons shrink with the map (see-30; app.js sets --zs), each around its own spot on the map; the tap area stays */
+.m-drone .dwrap, .m-drone .ring, .m-ac img, .m-pilot .pin, .m-pilot::before { scale: var(--zs, 1); }
+.m-pilot .pin, .m-pilot::before { transform-origin: 50% 100%; }
+.m-drone .tag { top: calc(50% + 50% * var(--zs, 1)); }
 /* a drone detector that shows its location (manage-13), under any drone on the same spot */
 .m-det { width: 44px; height: 44px; cursor: pointer; z-index: 0; }
+.m-det img { scale: var(--zs, 1); }
 .m-det img { position: absolute; left: 5px; top: 1px; width: 34px; height: auto; filter: drop-shadow(0 0 1px rgba(0,0,0,.9)) drop-shadow(0 3px 6px rgba(0,0,0,.6)); }
-.m-det .tag { top: calc(100% + 1px); max-width: 190px; overflow: hidden; text-overflow: ellipsis; transform: translateX(-50%); }
-.m-det[data-name="over"] .tag { top: auto; bottom: calc(100% + 1px); }
-.m-det[data-name="right"] .tag { top: 50%; left: 42px; transform: translateY(-50%); }
-.m-det[data-name="left"] .tag { top: 50%; left: auto; right: 42px; transform: translateY(-50%); }
+.m-det .tag { top: calc(50% + 22px * var(--zs, 1) + 1px); max-width: 190px; overflow: hidden; text-overflow: ellipsis; transform: translateX(-50%); }
+.m-det[data-name="over"] .tag { top: auto; bottom: calc(50% + 22px * var(--zs, 1) + 1px); }
+.m-det[data-name="right"] .tag { top: 50%; left: calc(50% + 20px * var(--zs, 1)); transform: translateY(-50%); }
+.m-det[data-name="left"] .tag { top: 50%; left: auto; right: calc(50% + 20px * var(--zs, 1)); transform: translateY(-50%); }
 .m-det[data-name="none"] .tag { visibility: hidden; }
 .m-det.stale img { opacity: .6; filter: grayscale(.7) drop-shadow(0 2px 4px rgba(0,0,0,.6)); }
 .m-det.stale .tag { opacity: .75; }

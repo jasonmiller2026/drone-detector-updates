@@ -21,18 +21,24 @@ window.RIDlive = (function () {
     },
   };
 })();
-/** The drone detectors whose location shows on this phone's map (manage-13), by serial number, each with its name and the last place
+/** The drone detectors whose location shows on this phone's map (manage-13: all but the ones switched off here), by serial number, each with its name and the last place
  *  it gave: { name, lat, lon, at }. Kept on the phone, so the map opens on them at once, also with no signal.
  *  How far away it heard a drone from there (manage-14): `cloud`, what the cloud counts, and `own`: [metres, when], what this phone saw. */
 window.RIDplace = (function () {
-  const KEY = 'rid.places', SPOT_M = 300, RANGE_MS = 30 * 86400000, rad = Math.PI / 180;
+  const KEY = 'rid.places', OFF = 'rid.placesOff', SPOT_M = 300, RANGE_MS = 30 * 86400000, rad = Math.PI / 180;
   const metres = (a, b) => 12742017.6 * Math.asin(Math.min(1, Math.sqrt(Math.sin((b.lat - a.lat) * rad / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin((b.lon - a.lon) * rad / 2) ** 2)));
-  let all = {};
-  try { all = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { }
+  let all = {}, off = [];
+  try { all = JSON.parse(localStorage.getItem(KEY)) || {}; off = JSON.parse(localStorage.getItem(OFF)) || []; } catch (e) { }
   const save = () => { try { if (Object.keys(all).length) localStorage.setItem(KEY, JSON.stringify(all)); else localStorage.removeItem(KEY); } catch (e) { } };
+  const keepOff = () => { try { if (off.length) localStorage.setItem(OFF, JSON.stringify(off)); else localStorage.removeItem(OFF); } catch (e) { } };
   return {
     on: serial => serial in all, list: () => Object.keys(all), get: serial => all[serial] || {},
-    set(serial, on, name) { if (on === serial in all) return; if (on) all[serial] = { name }; else delete all[serial]; save(); },
+    set(serial, on, name) { this.drop(serial); if (on) { all[serial] = { name }; save(); } else { off.push(serial); keepOff(); } },
+    /** One this phone knows of: on the map, unless it was switched off here. */
+    add(serial, name) { if (serial in all || off.includes(serial)) return; all[serial] = { name }; save(); },
+    /** Gone from this phone and the account: added again later, it starts on the map again. */
+    drop(serial) { if (serial in all) { delete all[serial]; save(); } if (off.includes(serial)) { off = off.filter(s => s !== serial); keepOff(); } },
+    known: () => [...Object.keys(all), ...off],
     /** The newest answer counts, whichever way it came. */
     put(serial, p) {
       const a = all[serial]; if (!a || !Number.isFinite(p.lat) || !Number.isFinite(p.lon) || !(p.at > (a.at || 0))) return;
@@ -383,12 +389,12 @@ window.RIDmine = (function () {
       Object.assign(ui, { all, at: Date.now(), note: '' });
       const gone = s => !all.some(d => d.serial === s) && !paired().some(l => l.serial === s);   // out of the account
       for (const s of RIDlive.list()) if (gone(s)) RIDlive.set(s, true);
-      for (const s of RIDplace.list()) if (gone(s)) RIDplace.set(s, false);
-      for (const x of every()) RIDplace.name(x.serial, x.name);
+      for (const s of RIDplace.known()) if (gone(s)) RIDplace.drop(s);
+      for (const x of every()) if (canPlace(x)) { RIDplace.add(x.serial, x.name); RIDplace.name(x.serial, x.name); }
     } catch (e) { if (mine === ui) ui.note = why(e); }
     if (mine === ui) { draw(); locate(); }
   }
-  // ---------- where they are (manage-13): only the ones switched on are asked, over Bluetooth and through the cloud, while the app is open
+  // ---------- where they are (manage-13): all but the ones switched off are asked, over Bluetooth and through the cloud, while the app is open
   const heard = new Map(), askedAt = new Map(), fixed = p => p.fix >= 2 && Number.isFinite(p.lat) && Number.isFinite(p.lon);
   let seek = 0;
   async function locate(tries = PLACE_TRIES) {
@@ -402,6 +408,7 @@ window.RIDmine = (function () {
   }
   function nearby() {   // with no cell signal too
     for (const l of paired()) {
+      if (canPlace({ serial: l.serial, link: l })) RIDplace.add(l.serial, l.name);
       if (!RIDplace.on(l.serial)) continue;
       const p = l.position;
       if (p && fixed(p)) RIDplace.put(l.serial, { lat: p.lat, lon: p.lon, at: p._t * 1000 });
@@ -424,6 +431,8 @@ window.RIDmine = (function () {
       return p.at ? { serial: s, name: x ? x.name : p.name || 'Drone detector', lat: p.lat, lon: p.lon, far: RIDplace.far(s), old: late ? ago(p.at) : '', on: x ? linked(x) || viaCloud(x) : !late } : null;
     }).filter(Boolean);
   }
+  /** The cloud may still say where one is: the map waits for that before it opens on the phone's own spot. */
+  const placeDue = () => signedIn() && hasPlan() && (ui.all ? RIDplace.list().some(s => !RIDplace.get(s).at && !heard.has(s)) : !ui.note);
   async function loadSettings() {
     const mine = asking, x = one();
     if (!x || !x.acct || !hasPlan() || linked(x)) return;
@@ -492,7 +501,7 @@ window.RIDmine = (function () {
       say.busy = ''; ui.all = ui.all.filter(d => d.serial !== x.serial);
     }
     if (x.link) call('handheldForget', x.link.addr);
-    if (x.serial && !(x.acct && !out)) { RIDlive.set(x.serial, true); RIDplace.set(x.serial, false); }
+    if (x.serial && !(x.acct && !out)) { RIDlive.set(x.serial, true); RIDplace.drop(x.serial); }
     if (set.page() === 'hh' && sel && sel.key === x.key) { sel = null; set.back(); }
     hold = 0; draw(); if (out) loadList();
   }
@@ -638,7 +647,7 @@ window.RIDmine = (function () {
     cloud(c) { cloud = c; draw(); },
     /** Called with every state from the phone app. */
     tick() { nearby(); draw(); },
-    places,
+    places, placeDue,
     /** The whole list, from the map's "Live view is off" note. */
     open() { set.open('main'); set.open('mine'); draw(); },
     /** Their role in the account, or being signed in, may have changed. */
@@ -650,7 +659,7 @@ window.RIDmine = (function () {
     track,
     /** Signed out: nothing of the account stays on the screen or in memory. */
     forget() {
-      for (const s of RIDplace.list()) if (!paired().some(l => l.serial === s)) RIDplace.set(s, false);
+      for (const s of RIDplace.known()) if (!paired().some(l => l.serial === s)) RIDplace.drop(s);
       heard.clear(); seek++; ui = fresh(); say = { note: '', beep: '', busy: '' }; turn++; asking++; hold = 0; draw();
     },
   };

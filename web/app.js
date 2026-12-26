@@ -26,7 +26,7 @@
   const MAPS = A && A.platform === 'ios' ? 'Apple Maps' : 'Google Maps';   // what the phone app opens
   const compass = b => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(b / 45) % 8];
   const ft = m => m == null || !isFinite(m) ? '—' : Math.round(m * FT).toLocaleString('en-US');
-  const fmtDist = m => m == null ? '—' : (m * FT < 1000 ? Math.round(m * FT) + ' ft' : (m / MI).toFixed(m / MI < 10 ? 2 : 1) + ' mi');
+  const fmtDist = m => m == null ? '—' : (m * FT < 1000 ? Math.round(m * FT) + ' ft' : (m / MI).toFixed(m / MI < 10 ? 2 : m / MI < 99.95 ? 1 : 0) + ' mi');
   const mph = v => v == null ? '—' : String(Math.round(v * MPH));
   const ago = s => s < 3 ? 'now' : s < 60 ? Math.round(s) + ' s ago' : s < 3600 ? Math.round(s / 60) + ' min ago' : Math.round(s / 3600) + ' h ago';
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -443,7 +443,10 @@
     }
   }
   map.on('render', float3dMarkers);
-  map.on('zoom', () => map.getContainer().classList.toggle('far', map.getZoom() < 11.5));   // hide name tags when zoomed far out
+  /** Zoomed out, the icons shrink with the map: full size from zoom 12, half of it from zoom 5 (see-30). */
+  const iconSize = () => Math.max(.5, Math.min(1, .5 + (map.getZoom() - 5) / 14));
+  const sizeIcons = () => { const c = map.getContainer(); c.style.setProperty('--zs', iconSize().toFixed(3)); c.classList.toggle('far', map.getZoom() < 11.5); };   // far: no name tags
+  map.on('zoom', sizeIcons); sizeIcons();
 
   /** Ground elevation above sea level (m) at a point, read straight from a terrain tile (z13, ~15 m pixels).
    *  Returns null until that tile has downloaded; the drone card refreshes every second. */
@@ -1771,7 +1774,7 @@
   function updToPilot() {
     const p = me(), src = map.getSource('topilot'); if (!src) return;
     const d = selDrone() || (S.heroId && S.st ? S.st.drones.find(x => x.id === S.heroId) : null);
-    const show = p && d && hasPilot(d) && S.t - d.lastSeen <= SHOW_S;
+    const show = p && d && hasPilot(d) && S.t - d.lastSeen <= SHOW_S && dist(p.lat, p.lon, d.pilotLat, d.pilotLon) <= FAR_M;   // from another state it only crosses the map
     const key = show ? [p.lat.toFixed(5), p.lon.toFixed(5), d.pilotLat.toFixed(5), d.pilotLon.toFixed(5), dcol(d)].join() : '';
     if (key === S.toPilotKey) return;
     S.toPilotKey = key;
@@ -1859,9 +1862,9 @@
   }
   /** The drone detectors whose location is switched on (manage-13). Ones closer together than their icons are wide share one icon. */
   function drawDetectors() {
-    const groups = [], keep = new Set();
+    const groups = [], keep = new Set(), near = 44 * iconSize();
     for (const p of window.RIDmine ? RIDmine.places() : []) {
-      const at = map.project([p.lon, p.lat]), g = groups.find(g => Math.hypot(g.at.x - at.x, g.at.y - at.y) < 44);
+      const at = map.project([p.lon, p.lat]), g = groups.find(g => Math.hypot(g.at.x - at.x, g.at.y - at.y) < near);
       if (g) g.all.push(p); else groups.push({ at, all: [p] });
     }
     for (const { all } of groups) {
@@ -1895,9 +1898,10 @@
    *  until you zoom in. */
   function placeNames() {
     const all = [...mk.det.values()].map(m => ({ m, at: map.project(m.marker.getLngLat()), w: m.tag.offsetWidth, h: m.tag.offsetHeight }));
-    const taken = all.map(({ at }) => [at.x - 17, at.y - 21, at.x + 17, at.y + 21]);
+    const z = iconSize(), X = 17 * z, Y = 21 * z, under = 22 * z + 1, beside = 20 * z;
+    const taken = all.map(({ at }) => [at.x - X, at.y - Y, at.x + X, at.y + Y]);
     for (const { m, at: { x, y }, w, h } of all) {
-      const at = { under: [x - w / 2, y + 23, x + w / 2, y + 23 + h], over: [x - w / 2, y - 23 - h, x + w / 2, y - 23], right: [x + 20, y - h / 2, x + 20 + w, y + h / 2], left: [x - 20 - w, y - h / 2, x - 20, y + h / 2] };
+      const at = { under: [x - w / 2, y + under, x + w / 2, y + under + h], over: [x - w / 2, y - under - h, x + w / 2, y - under], right: [x + beside, y - h / 2, x + beside + w, y + h / 2], left: [x - beside - w, y - h / 2, x - beside, y + h / 2] };
       const side = all.length < 2 ? 'under' : Object.keys(at).find(k => !taken.some(t => at[k][0] < t[2] && at[k][2] > t[0] && at[k][1] < t[3] && at[k][3] > t[1]));
       if (side) taken.push(at[side]);
       m.el.dataset.name = side || 'none';
@@ -1928,7 +1932,14 @@
     if (camLocked()) setCam('free', true);   // else the locked camera takes the map straight back to its drone
     map.easeTo({ center: [lon, lat], zoom: Math.max(map.getZoom(), zoom || 15), duration: 900, padding: pad() });
   }
-  function fitAll(onlyLive) {
+  /** Where the map has to stand to show these corners in the part no card covers. MapLibre's own fitBounds adds this margin to the one
+   *  the map already has, so after another move it had no room left and did nothing. */
+  function viewOf([west, south, east, north], maxZoom = 22) {
+    const a = maplibregl.MercatorCoordinate.fromLngLat([west, north]), b = maplibregl.MercatorCoordinate.fromLngLat([east, south]);
+    const p = pad(), W = Math.max(120, mapBox.clientWidth - p.left - p.right), H = Math.max(120, mapBox.clientHeight - p.top - p.bottom);
+    return { center: new maplibregl.MercatorCoordinate((a.x + b.x) / 2, (a.y + b.y) / 2).toLngLat(), zoom: Math.min(maxZoom, Math.log2(Math.min(W / (b.x - a.x), H / (b.y - a.y)) / 512)), padding: p };
+  }
+  function fitAll(onlyLive, withMe = true) {
     const st = S.st; if (!st) return;
     const pts = [];
     for (const d of st.drones) {
@@ -1936,14 +1947,14 @@
       pts.push([d.lon, d.lat]);
       if (hasPilot(d)) pts.push([d.pilotLon, d.pilotLat]);
     }
-    const p = me(); if (p) pts.push([p.lon, p.lat]);
+    const p = withMe && me(); if (p) pts.push([p.lon, p.lat]);
     if (!pts.length) return false;
     if (pts.length === 1) { map.easeTo({ center: pts[0], zoom: 15, duration: 800, padding: pad() }); return true; }
     const bb = pts.reduce((b, q) => [Math.min(b[0], q[0]), Math.min(b[1], q[1]), Math.max(b[2], q[0]), Math.max(b[3], q[1])], [180, 90, -180, -90]);
-    map.fitBounds([[bb[0], bb[1]], [bb[2], bb[3]]], { padding: pad(), maxZoom: 16, duration: 900 });
+    map.easeTo({ ...viewOf(bb, 16), bearing: 0, duration: 900 });
     return true;
   }
-  // ---------- the map opens on the drone detectors whose location is switched on (manage-13): the 50 miles around one, or all of
+  // ---------- the map opens on the drone detectors, not on the phone (manage-13): the 50 miles around one, or all of
   // several and never closer than that. The same each time the app comes back, until the map is moved or something is opened.
   const FAR_M = 50 * MI;
   let home = null;      // the map stands on this: { key, auto (the opening view), all, cam }
@@ -1951,11 +1962,9 @@
   function around(all, m, ms, auto) {
     const la = all.map(p => p.lat), lo = all.map(p => p.lon), mid = a => (Math.min(...a) + Math.max(...a)) / 2, half = a => (Math.max(...a) - Math.min(...a)) / 2;
     const lat = mid(la), lon = mid(lo), h = Math.max(m / M_LAT, half(la)), w = Math.max(m / (111320 * Math.cos(rad(lat))), half(lo));
-    const a = maplibregl.MercatorCoordinate.fromLngLat([lon - w, lat + h]), b = maplibregl.MercatorCoordinate.fromLngLat([lon + w, lat - h]);
-    const p = pad(), W = Math.max(120, mapBox.clientWidth - p.left - p.right), H = Math.max(120, mapBox.clientHeight - p.top - p.bottom);
     S.homeDue = false; S.fitted = true; S.follow = false;
     home = { key: all.map(p => p.serial).join(), auto, m, all: new Map(all.map(p => [p.serial, p])), cam: null };
-    map.easeTo({ center: new maplibregl.MercatorCoordinate((a.x + b.x) / 2, (a.y + b.y) / 2).toLngLat(), zoom: Math.log2(Math.min(W / (b.x - a.x), H / (b.y - a.y)) / 512), padding: p, duration: ms }, { home: true });
+    map.easeTo({ ...viewOf([lon - w, lat - h, lon + w, lat + h]), duration: ms }, { home: true });
   }
   const camNow = () => { const c = map.getCenter(); return [c.lng, c.lat, map.getZoom()]; };
   map.on('movestart', e => { if (e.originalEvent) S.homeDue = false; });
@@ -1976,12 +1985,13 @@
     const near = 1.1 * Math.max(...all.map(reach));
     around(all, home && home.m === FAR_M && home.key === all.map(p => p.serial).join() ? near : FAR_M, 900, false);
   }
+  /** Until a drone detector says where it is: the drones and their pilots, wherever the phone is. The phone's own spot only when there
+   *  is nothing else to show. */
   function firstFit() {
     if (S.fitted || !S.mapReady) return;
-    const anyDrone = S.st.drones.some(hasPos);
-    if (anyDrone) { S.fitted = fitAll(false); return; }
+    if (fitAll(false, false)) { S.fitted = true; return; }
     const p = me();
-    if (p) { map.jumpTo({ center: [p.lon, p.lat], zoom: 14 }); S.fitted = true; }
+    if (p && !(window.RIDmine && RIDmine.placeDue() && performance.now() < 10000)) { map.jumpTo({ center: [p.lon, p.lat], zoom: 14 }); S.fitted = true; }
   }
   function followCam() {
     // never fight fingers that are turning or tilting the map, or a camera move already running (it cancelled the 3D tilt)
@@ -2173,7 +2183,8 @@
       else for (const x of S.st.drones) if (hasPos(x) && S.t - x.lastSeen <= SHOW_S) { pts.push([x.lon, x.lat]); if (hasPilot(x)) pts.push([x.pilotLon, x.pilotLat]); }
       if (pts.length) {
         const bb = pts.reduce((b, q) => [Math.min(b[0], q[0]), Math.min(b[1], q[1]), Math.max(b[2], q[0]), Math.max(b[3], q[1])], [180, 90, -180, -90]);
-        const o = map.cameraForBounds([[bb[0], bb[1]], [bb[2], bb[3]]], { padding: pad(), bearing: map.getBearing(), maxZoom: 17.5 });
+        const has = map.getPadding(), more = Object.fromEntries(Object.entries(pad()).map(([k, v]) => [k, v - (has[k] || 0)]));   // it adds this to the margin the map has
+        const o = map.cameraForBounds([[bb[0], bb[1]], [bb[2], bb[3]]], { padding: more, bearing: map.getBearing(), maxZoom: 17.5 });
         if (o) map.easeTo({ center: o.center, zoom: o.zoom - 0.45, bearing: map.getBearing(), pitch: 55, duration: 900, freezeElevation: true });
       }
       CAM.mode = 'free'; camGestures(); camUI();
@@ -2459,7 +2470,7 @@
       const pts = [[d.lon, d.lat]]; if (hasPilot(d)) pts.push([d.pilotLon, d.pilotLat]);
       const p = me(); if (p) pts.push([p.lon, p.lat]);
       const bb = pts.reduce((b, q) => [Math.min(b[0], q[0]), Math.min(b[1], q[1]), Math.max(b[2], q[0]), Math.max(b[3], q[1])], [180, 90, -180, -90]);
-      map.fitBounds([[bb[0], bb[1]], [bb[2], bb[3]]], { padding: pad(), maxZoom: 16, duration: 900 });
+      map.easeTo({ ...viewOf(bb, 16), bearing: 0, duration: 900 });
     }
     if (a === 'location' && A) A.requestLocation();
     if (a === 'aptmap' && S.aptLL) {
@@ -2598,7 +2609,7 @@
     if (want !== S.peekH) {
       const first = S.peekH == null; S.peekH = want;
       if (S.sheet === 'peek' && !dragging()) placeSheet(stops().peek);
-      if (first && S.fitted && !S.sel) setTimeout(() => { if (home) around([...home.all.values()], home.m, 0, home.auto); else fitAll(false); }, 60);   // first card: re-fit so nothing is under it
+      if (first && S.fitted && !S.sel) setTimeout(() => { if (home) around([...home.all.values()], home.m, 0, home.auto); else fitAll(false, false); }, 60);   // first card: re-fit so nothing is under it
     }
   }
   function renderList() {
@@ -3571,7 +3582,7 @@
     setSheet('peek');
     const pts = f.pts.map(p => [p[2], p[1]]).concat(f.pil.map(q => [q[2], q[1]]));
     const bb = pts.reduce((b, q) => [Math.min(b[0], q[0]), Math.min(b[1], q[1]), Math.max(b[2], q[0]), Math.max(b[3], q[1])], [180, 90, -180, -90]);
-    map.fitBounds([[bb[0], bb[1]], [bb[2], bb[3]]], { padding: pad(), maxZoom: 17, duration: 900 });
+    map.easeTo({ ...viewOf(bb, 17), bearing: 0, duration: 900 });
     S.rp.raf = requestAnimationFrame(rpTick);
     if (S.mode3d) setCam('orbit', true);
     haptic();
