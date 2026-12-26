@@ -773,6 +773,7 @@ html, body { font-family: Inter, system-ui, -apple-system, Roboto, sans-serif; f
 .past-card.slim .pc-sub { display: none; }
 [data-theme="light"] .pc-icon { color: var(--brand-dk); }
 .pill.replay { color: #e0f2fe; background: rgba(56, 189, 248, .3); }
+[data-theme="light"] .pill.replay { color: #075985; }
 .rp-bar { display: flex; align-items: center; gap: 10px; margin: -2px 0 14px; }
 .rp-play { flex: none; width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; color: #061018;
   background: var(--dc, #22d3ee); box-shadow: 0 6px 18px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .5); }
@@ -797,6 +798,12 @@ html, body { font-family: Inter, system-ui, -apple-system, Roboto, sans-serif; f
 .rp-speed { flex: none; min-width: 54px; height: 40px; padding: 0 10px; border-radius: 12px; font-weight: 800; font-variant-numeric: tabular-nums;
   background: rgba(255, 255, 255, .07); border: 1px solid var(--line2); color: var(--text); }
 .rp-speed:active { transform: scale(.95); }
+/* when a flight was: the first thing in its row and on its own card */
+.sh-section.rp-dayhead { color: var(--text); font-size: 16px; line-height: 22px; letter-spacing: -.01em; text-transform: none; }
+.rp-row .r-title { align-items: baseline; font-size: 17px; line-height: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.rp-len { flex: none; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.rp-date { margin-top: 1px; font-size: 15px; line-height: 20px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rp-who { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text); font-size: 13px; font-weight: 550; }
 .rp-sub, .rp-sub2 { font-size: 12.5px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rp-sub { color: var(--text); opacity: .85; }
 .rp-go { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: var(--dc, #cbd5e1); background: rgba(255, 255, 255, .06); font-size: 20px; }

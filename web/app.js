@@ -2550,7 +2550,8 @@
   function detailHtml() {
     return `
     <div class="det-head"><button class="back" data-act="back" aria-label="Back">${ICON.back}</button>
-      <div class="det-title"><div class="t1" data-f="model"></div><div class="t2"><span data-f="pill"></span><span class="mono" data-f="serial"></span></div></div>
+      <div class="det-title">${S.rp ? `<div class="t1">${rpWhen(S.rp.f)}</div><div class="rp-date">${esc(rpDate(S.rp.f))}</div><div class="t2"><span data-f="pill"></span><span class="rp-who" data-f="model"></span></div>`
+        : '<div class="t1" data-f="model"></div><div class="t2"><span data-f="pill"></span><span class="mono" data-f="serial"></span></div>'}</div>
       <div data-f="sig"></div></div>
     ${S.rp ? rpBarHtml() : ''}
     <div class="hero">
@@ -2598,7 +2599,7 @@
     inner.style.setProperty('--dc', dcol(d));
     setF(inner, 'model', esc(modelOf(d)));
     setF(inner, 'pill', d.replay ? `<span class="pill replay">REPLAY</span>${live ? '' : ' <span class="pill lost">NO SIGNAL</span>'}` : d.demo ? '<span class="pill demo">DEMO</span>' : live ? '<span class="pill live">LIVE</span>' : `<span class="pill lost">LOST · ${ago(S.t - d.lastSeen)}</span>`);
-    setF(inner, 'serial', esc(d.serial || d.id));
+    if (!d.replay) setF(inner, 'serial', esc(d.serial || d.id));
     setF(inner, 'sig', sigBars(live ? d.rssi : null));
     setF(inner, 'h', ft(d.height));
     const vs = d.vspeed;
@@ -2646,7 +2647,7 @@
     }
     const fb = inner.querySelector('[data-f="followbtn"]');
     fb.classList.toggle('on', S.follow);
-    const bits = d.replay && S.rp ? [`<b>Flight</b> ${esc(dayLabel(S.rp.f.day || ''))} · ${clock(S.rp.f.t0)} – ${clock(S.rp.f.t1)}`, `<b>${d.count.toLocaleString('en-US')}</b> of ${S.rp.f.pts.length.toLocaleString('en-US')} messages`]
+    const bits = d.replay && S.rp ? [...(d.serial ? [`<b>Serial</b> <span class="mono">${esc(d.serial)}</span>`] : []), `<b>${d.count.toLocaleString('en-US')}</b> of ${S.rp.f.pts.length.toLocaleString('en-US')} messages`]
       : [`<b>First seen</b> ${clock(d.firstSeen)}`, `<b>Last seen</b> ${ago(S.t - d.lastSeen)}`, `<b>${d.count.toLocaleString('en-US')}</b> messages`];
     if (d.freq) bits.push(`<b>${(d.freq / 1000).toFixed(3)}</b> GHz`);
     if (d.mac) bits.push(`<b>MAC</b> <span class="mono">${esc(d.mac)}</span>`);
@@ -3209,13 +3210,18 @@
   const rpClock = t => new Date(t * 1000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit' });
   const rpDur = s => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
   const rpMin = s => s < 90 ? Math.round(s) + ' s' : s < 5400 ? Math.round(s / 60) + ' min' : (s / 3600).toFixed(1) + ' h';
+  function rpWhen(f) {   // "11:20 – 11:29 AM"; a flight across noon or midnight keeps both halves: "11:52 AM – 12:06 PM"
+    const a = clock(f.t0), b = clock(f.t1);
+    return a === b ? a : `${a.slice(-2) === b.slice(-2) ? a.replace(/\s?[AP]M$/, '') : a} – ${b}`;
+  }
+  const rpDate = f => `${f.day === 'demo' ? 'Demo flight' : dayLabel(f.day)} · ${rpMin(f.t1 - f.t0)}`;
   function dayLabel(day) {
     if (day === 'demo') return 'Demo flights';
     const d = new Date(day + 'T12:00:00'), now = new Date(), y = new Date(now.getTime() - 864e5);
     const md = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
     if (d.toDateString() === now.toDateString()) return 'Today · ' + md;
     if (d.toDateString() === y.toDateString()) return 'Yesterday · ' + md;
-    return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+    return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', ...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) });
   }
   async function rpIndex() {
     const days = [];
@@ -3366,8 +3372,8 @@
       : `Up to ${ft(f.maxH)} ft · ${fmtDist(f.distM)} flown${f.top ? ` · ${mph(f.top)} mph top` : ''}`;
     return `<div class="row rp-row" data-kind="flight" data-id="${esc(f.id)}" style="--dc:${PAL[c == null ? 0 : c]}">
       <div class="r-icon">${iconSvg(famOf(f))}</div>
-      <div class="r-main"><div class="r-title"><span>${esc(modelOf(f))}</span></div>
-        <div class="rp-sub">${clock(f.t0)} – ${clock(f.t1)} · ${rpMin(f.t1 - f.t0)}</div>
+      <div class="r-main"><div class="r-title"><span>${rpWhen(f)}</span><span class="rp-len">${rpMin(f.t1 - f.t0)}</span></div>
+        <div class="rp-sub">${esc(modelOf(f))}</div>
         <div class="rp-sub2">${RPD.opening === f.id ? 'Opening…' : facts}</div>
         ${heard.length ? `<div class="rp-sub2">Heard by ${esc(andList(heard))}</div>` : ''}</div>
       <span class="rp-go">${ICON.play}</span></div>`;
@@ -3401,7 +3407,7 @@
       else if (!x.flights.length && !RPF.by && !rows.has(x.day)) note('<div class="rp-note">No flights this day (drones were heard only on the ground).</div>');
     }
     const order = [...rows.keys()].sort((a, b) => a === 'demo' ? 1 : b === 'demo' ? -1 : a < b ? 1 : -1);
-    for (const day of order) h += `<div class="sh-section">${esc(dayLabel(day))}</div>` + rows.get(day).sort((a, b) => b[0] - a[0]).map(r => r[1]).join('');
+    for (const day of order) h += `<div class="sh-section rp-dayhead">${esc(dayLabel(day))}</div>` + rows.get(day).sort((a, b) => b[0] - a[0]).map(r => r[1]).join('');
     const busy = c && c.busy;
     if (busy) h += '<div class="rp-note">Looking for flights in your account…</div>';
     else if (!order.some(d => d !== 'demo') && (A || cloudOn())) {
