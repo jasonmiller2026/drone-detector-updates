@@ -75,12 +75,12 @@
     me = null; plan = null; drones = new Map(); since = 0; seq++; plans.changed();
   }
   function forget() {
-    clear(); plans.forget();
+    clear(); plans.forget(); phone.off();
     acct = null; due = true; store.set(null); Object.assign(ui, { step: 'email', err: '', ok: '', session: '' }); leaving.forget();
   }
   async function signOut() {
     const refresh = acct.refresh;
-    forget(); render();
+    phone.leave(); forget(); render();
     cognito('RevokeToken', { Token: refresh }).catch(() => { });   // with no signal it simply runs out on its own
   }
   let renewing = null;
@@ -112,6 +112,28 @@
     if (j.error || !j.result) throw new Refused(j.error && j.error.data ? j.error.data.code : 'HTTP' + r.status, j.error ? j.error.message : 'HTTP ' + r.status);
     return j.result.data;
   }
+
+  // ------------------------------------------------------------------ alerts to this phone, also with the app closed (alert-18)
+  /** The cloud is told where this phone can be reached: at every start, once a day, and when the address or a switched-off
+      drone detector changes. An older phone app, and a computer, have no address. */
+  const phone = (function () {
+    let on = false, sent = { what: '', at: 0, wait: 0 };
+    const call = f => { try { return A && A[f] ? A[f]() : ''; } catch (e) { return ''; } };
+    return {
+      tell() {
+        if (!on) { on = true; call('pushOn'); }
+        const address = call('pushAddress');
+        if (!address) return;
+        const it = { kind: A.platform === 'ios' ? 'iphone' : 'android', address, off: RIDlive.list().filter(s => /^[A-Z0-9-]{4,14}$/i.test(s)) }, what = JSON.stringify(it);
+        if (what === sent.what && Date.now() - sent.at < sent.wait) return;
+        const now = sent = { what, at: Date.now(), wait: 600000 };   // no answer: again in 10 minutes
+        tell('phones.set', it).then(() => { now.wait = 86400000; }).catch(() => { });
+      },
+      /** Signing out. With no signal the phone gives up its address on its own, and the cloud learns of that at the next alert. */
+      leave() { const address = call('pushAddress'); if (address) tell('phones.remove', { address }).catch(() => { }); },
+      off() { on = false; sent = { what: '', at: 0, wait: 0 }; call('pushOff'); },
+    };
+  })();
 
   // ------------------------------------------------------------------ drones
   /** Sea level from GPS height, as app.js does it: the phone's own geoid model, else the fixed correction. */
@@ -199,6 +221,7 @@
     const mine = seq;
     try {
       if (due) await look();
+      if (acct && me) phone.tell();
       if (plan === 'yes') { const live = await ask('drones.live', since ? { since } : undefined); if (mine === seq) take(live); }
     } catch (e) {
       if (e.type === 'UNAUTHORIZED' && mine === seq) { forget(); ui.err = 'This account was deleted.'; render(); }   // on another phone

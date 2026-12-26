@@ -2308,7 +2308,7 @@
   });
 
   function select(kind, id, fly) {
-    S.kind = kind; S.sel = id; S.view = '';
+    S.kind = kind; S.sel = id; S.view = ''; S.want = null;
     haptic();
     if (curY() > stops().half + 1) setSheet('half');   // closed or less than half open: open to half
     inner.scrollTop = 0;
@@ -3562,6 +3562,12 @@
   // detectors.js makes flights from the cloud with these; parse, stop and state are for debugging over USB
   window.RIDrp = { parse: parseFlights, start: (f, from) => startReplay(f, from), stop: () => stopReplay(), state: () => S.rp, flight: mkFlight, model: modelOf, icon: d => iconSvg(famOf(d)) };
 
+  function openWanted() {
+    if (S.want && Date.now() > S.want.until) S.want = null;
+    const d = S.want && S.st && S.st.drones.find(d => [d.id, d.serial, d.mac].some(n => n && n.toUpperCase() === S.want.id));
+    if (d) select('drone', d.id, true);
+  }
+
   // ------------------------------------------------------------------ entry points from Android
   window.RID = {
     onState(st) {
@@ -3582,7 +3588,7 @@
       renderStatus(); renderOffline();
       if (window.RIDmine) RIDmine.tick();
       if (S.mapReady) { renderMap(); firstFit(); followCam(); }
-      renderSheet();
+      renderSheet(); openWanted();
       if (!WIND.at && !WIND.asked && (me() || S.mapReady)) { WIND.asked = true; loadWind(); }
       if (S.mapReady && !AV.box && !AV.busy && S.fitted) loadAviation(false);
     },
@@ -3605,7 +3611,8 @@
       setSheet(S.sheet);
     },
     setKeyboard(h) { keyboard = h; fitKeyboard(); },   // Android: how much of the screen its keyboard covers, 0 when it is away
-    select(id) { if (S.rp) stopReplay(true); select('drone', id, true); },
+    /** A tapped alert. The drone may not be here yet: the app has just opened, or only the cloud heard it. */
+    select(id) { if (S.rp) stopReplay(true); S.want = { id: id.toUpperCase(), until: Date.now() + 60000 }; openWanted(); },
     back() {
       if (window.RIDmine && RIDmine.closeWifi()) return true;
       if (!modal.classList.contains('hidden')) { if (setPage !== 'main') setBack(); else modal.classList.add('hidden'); return true; }
