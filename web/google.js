@@ -59,8 +59,9 @@ window.RIDgoogle = function ({ key, log, changed }) {
     if (z < t.zoom + .98 && z > 12) { t.maxZoom = z - 1; g.moveCamera(cam()); }   // no sharper photos here
   }
 
-  /** Google's name and its map credits stay in view and can be tapped, above the card at the bottom (Google's rules). */
+  /** Google's name and its map credits stay in view and can be tapped, under the card at the bottom (Google's rules). */
   function marks() {
+    box.classList.toggle('g-side', right > 0);
     const els = [...box.querySelectorAll('a[title^="Open this area in Google Maps"], a[href*="maps.google.com/maps"]')].map(a => a.parentElement);
     for (let n of box.querySelectorAll('.gm-style-cc')) {   // the row the credits stand in
       while (n && n !== box && getComputedStyle(n).position !== 'absolute') n = n.parentElement;

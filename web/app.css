@@ -22,6 +22,7 @@
   --demo: #c084fc;
   --safe-top: 0px;
   --safe-bottom: 0px;
+  --card-low: 6px;   /* where the card at the bottom ends (app.js) */
   --radius: 22px;
 }
 
@@ -38,12 +39,15 @@ svg { display: block; }
 
 body { position: fixed; inset: 0; }
 #map { position: absolute; inset: 0; isolation: isolate; }
-/* Google's map lies under ours; only its name and credits come up above it, clear of the card at the bottom (google.js) */
+/* Google's map lies under ours; only its name and credits come up above it, in the strip under the card (google.js). They look the way
+   Google draws them: it shortens the credits to "Map Data" itself when they don't fit. */
 #gmap { position: absolute !important; inset: 0; z-index: auto !important; }
 #gmap .gm-style { z-index: auto !important; }
-#gmap .g-credit { left: 76px !important; right: auto !important; max-width: calc(100vw - var(--in, 0px) - 144px); }   /* beside Google's name: the buttons on the right would cover it */
-#gmap .g-credit .gm-style-cc, #gmap .g-credit .gm-style-cc > :last-child, #gmap .g-credit .gm-style-cc > :last-child * { height: auto !important; white-space: normal !important; }
+#gmap.g-side .g-credit { left: 76px !important; right: auto !important; max-width: calc(100vw - var(--in, 0px) - 144px); }   /* sideways: beside Google's name, the buttons on the right would cover it */
+#gmap.g-side .g-credit .gm-style-cc, #gmap.g-side .g-credit .gm-style-cc > :last-child, #gmap.g-side .g-credit .gm-style-cc > :last-child * { height: auto !important; white-space: normal !important; }
 #gmap .g-mark { z-index: 1000001 !important; transform: translate(var(--in, 0px), calc(-1 * var(--up, 0px))); transition: transform .3s; }
+#gmap:not(.g-side) .g-mark { transform: translate(16px, calc(-1 * var(--up, 0px))); }   /* clear of the screen's round corners */
+#gmap:not(.g-side) .g-credit { transform: translate(-22px, calc(-1 * var(--up, 0px))); }
 .g-only, body.google .no-g, body.google #imagery .img-opt { display: none; }
 body.google .g-only { display: block; }
 #map .maplibregl-canvas-container, #map .maplibregl-canvas { touch-action: none; }   /* else the browser cuts short a one-finger drag while the 3D camera is locked on a drone */
@@ -447,7 +451,7 @@ body { letter-spacing: -.1px; }
 .brand-name, .wind-big, #controls .ctl { text-shadow: 0 1px 3px rgba(0,0,0,.45); }
 #controls .ctl svg { filter: drop-shadow(0 1px 2px rgba(0,0,0,.5)); }
 /* v0.1.6: fixes from the S24 screen recording */
-#sheet { bottom: calc(var(--safe-bottom) + 6px); height: calc(100% - var(--safe-top) - 64px - var(--safe-bottom) - 6px); }
+#sheet { bottom: var(--card-low); height: calc(100% - var(--safe-top) - 64px - var(--card-low)); }
 #sheet-inner { padding-bottom: 28px; }
 .banner { right: 78px; }                                   /* keep the map buttons tappable while an alert shows */
 .modal-card { max-height: calc(100% - var(--safe-top) - var(--safe-bottom) - 24px); }
@@ -551,8 +555,8 @@ html, body { font-family: Inter, system-ui, -apple-system, Roboto, sans-serif; f
 /* The bottom panel's blur is its own element behind the panel; placeSheet moves the two together. With the blur on the panel
    itself, the iPhone drew the panel's contents in the old place after about one slide in eight. */
 #sheet { -webkit-backdrop-filter: none; backdrop-filter: none; }
-#sheet-blur { position: absolute; z-index: 15; left: 8px; right: 8px; bottom: calc(var(--safe-bottom) + 6px);
-  height: calc(100% - var(--safe-top) - 64px - var(--safe-bottom) - 6px); border-radius: var(--radius); pointer-events: none;
+#sheet-blur { position: absolute; z-index: 15; left: 8px; right: 8px; bottom: var(--card-low);
+  height: calc(100% - var(--safe-top) - 64px - var(--card-low)); border-radius: var(--radius); pointer-events: none;
   transform: translateY(70%); transition: transform .32s cubic-bezier(.2, .8, .2, 1), clip-path .32s cubic-bezier(.2, .8, .2, 1);
   -webkit-backdrop-filter: blur(var(--gb)) saturate(190%); backdrop-filter: blur(var(--gb)) saturate(190%); }
 #sheet-blur.dragging { transition: none; }
@@ -869,6 +873,7 @@ html, body { font-family: Inter, system-ui, -apple-system, Roboto, sans-serif; f
 body.is-3d #controls .c3d { display: grid; }
 #btn-north svg { transition: none; }
 .cam3d { position: absolute; z-index: 9; left: 50%; transform: translateX(-50%); width: min(560px, calc(100% - 24px)); padding: 7px 8px 6px; border-radius: 20px; }
+.cam3d.beside { left: 12px; transform: none; width: calc(100% - 86px); }
 .cam-chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
 .cam-chips::-webkit-scrollbar { display: none; }
 .cam-chips button { flex: none; height: 32px; padding: 0 12px; border-radius: 999px; font-size: 13px; font-weight: 700; color: var(--text);
@@ -1019,6 +1024,7 @@ body.is-3d #controls .c3d { display: grid; }
 /* phone held sideways: the panel leaves the map buttons on the right free */
 @media (orientation: landscape) and (max-height: 500px) {
   #sheet, #sheet-blur { right: auto; width: min(440px, 56%); }
+  body.is-3d #controls .ctl { height: 42px; }   /* all seven 3D buttons fit */
 }
 
 /* how a drone detector reaches this phone: a phone with waves (Bluetooth), a cloud. In the header, the list and on its page */

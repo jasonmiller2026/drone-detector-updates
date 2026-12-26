@@ -238,7 +238,7 @@
   S.hist = store.get('hist');
   S.histList = [];
   // Google's satellite map under this one (google.js), when the app carries a key for it; else the photos below
-  const GM = window.RIDgoogle({ key: (A && typeof A.mapsKey === 'function' && A.mapsKey()) || '', log, changed: () => { if (!S.mapReady) return; applyBase(); apply3d(); if (S.st) renderMap(); } });
+  const GM = window.RIDgoogle({ key: (A && typeof A.mapsKey === 'function' && A.mapsKey()) || '', log, changed: () => { setTimeout(() => setSheet(S.sheet)); if (!S.mapReady) return; applyBase(); apply3d(); if (S.st) renderMap(); } });
   const under = { visibility: GM.on ? 'none' : 'visible' };
   const map = new maplibregl.Map({
     container: 'map',
@@ -482,7 +482,7 @@
   }
 
   function pad() {
-    const vis = Math.max(56, sheet.offsetHeight - stops()[S.sheet]) + S.safeBottom + 6;   // where the sheet is going, not mid-slide
+    const vis = Math.max(56, sheet.offsetHeight - stops()[S.sheet]) + cardLow();   // where the sheet is going, not mid-slide
     return { top: S.safeTop + 90, bottom: Math.min(vis + 56, window.innerHeight * 0.66), left: 44, right: 80 };
   }
 
@@ -2198,14 +2198,17 @@
     // middle of the map after the sheet settled (seen on the iPhone, 2026-12-14).
     let top = sheetTop();
     if (sheet._ty != null) top += sheet._ty - new DOMMatrix(getComputedStyle(sheet).transform).m42;
-    bar.style.bottom = Math.round(window.innerHeight - top + 10) + 'px';
+    const side = sideways(), ctl = $('#controls').getBoundingClientRect(), x = sheet.offsetLeft + sheet.offsetWidth + 10;
+    bar.style.bottom = Math.round(side ? markLow() + (GM.have ? 52 : 10) : window.innerHeight - top + 10) + 'px';   // sideways: right of the card, above Google's credits
+    bar.style.left = side ? x + 'px' : ''; bar.style.width = side ? Math.round(ctl.left - 10 - x) + 'px' : '';
+    bar.classList.toggle('beside', side || top - 10 - bar.offsetHeight < ctl.bottom + 6);   // a short screen: stop at the map buttons, not under them
   }
-  /** Google's name and credits stay clear of the card at the bottom, and of the 3D buttons above it. */
-  function placeMarks() {
-    if (sheet.offsetWidth < mapBox.clientWidth * .8) return GM.lift(0, sheet.offsetLeft + sheet.offsetWidth);   // a phone on its side: the card stands on the left
-    const bar = $('#cam3d'), low = window.innerHeight - (sheet.offsetTop + (sheet._ty || 0));
-    GM.lift(Math.min(low + (S.mode3d && bar && !bar.classList.contains('hidden') ? bar.offsetHeight + 10 : 0), window.innerHeight * .7));
-  }
+  /** Google's name and credits stand in a strip under the card, clear of the phone's own bar: an iPhone's (and Android's swipe line)
+   *  is in the lowest 14 px, Android's three buttons fill theirs. On a phone held sideways the card stands on the left, and they are beside it. */
+  const sideways = () => sheet.offsetWidth < mapBox.clientWidth * .8;
+  const markLow = () => S.safeBottom < 40 ? Math.min(S.safeBottom, 14) : S.safeBottom;
+  const cardLow = () => Math.max(S.safeBottom + 6, GM.have && !sideways() ? markLow() + 29 : 0);
+  function placeMarks() { GM.lift(markLow(), sideways() ? sheet.offsetLeft + sheet.offsetWidth : 0); }
   $('#cam3d').addEventListener('click', e => {
     const b = e.target.closest('[data-cam]'); if (!b || b.disabled) return;
     haptic();
@@ -2271,6 +2274,7 @@
   function setSheet(name) {
     if (S.sheet !== name && name !== 'free' && !dragging()) haptic();   // one light tick per snap
     S.sheet = name;
+    document.documentElement.style.setProperty('--card-low', cardLow() + 'px');
     const st = stops(), y = st[name]; S.sheetY = y;
     placeSheet(y);
     sheet.classList.toggle('is-mini', name === 'mini');
