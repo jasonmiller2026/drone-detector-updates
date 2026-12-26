@@ -364,7 +364,7 @@
     if (ap.length) { S.apt = ap[0].properties; S.aptLL = ap[0].geometry.coordinates; select('apt', S.apt.code || S.apt.IDENT, false); return; }
     const lines = PARCELS.lines(e.lngLat).concat((S.settings.airspace !== false ? avLines(e.point) : []).slice(0, 5));
     if (lines.length) spotCard(e.lngLat, lines); else if (spotPop) { spotPop.remove(); spotPop = null; }
-    if (S.sel && !S.rp && !camLocked()) deselect(); else if (sheetOpen()) setSheet('peek');
+    if (S.sel && !S.rp && !camLocked()) { RPF.back = null; deselect(); } else if (sheetOpen()) setSheet('peek');
   });
   // a one-finger drag takes over from Follow; two fingers (turn, tilt, pinch) keep following
   map.on('dragstart', e => {
@@ -2370,10 +2370,12 @@
 
   // ---------- list view
   const LIST = `
-    <div class="sh-head"><div class="sh-title">Drones</div><button class="sh-hist" data-act="flights">${ICON.hist}<span>Past flights</span></button><div class="sh-sub"><span class="sh-near" data-f="near"></span><span data-f="count"></span></div></div>
+    <div class="sh-head"><div class="sh-title">Drones</div><button class="sh-hist" data-act="flights" aria-label="Past flights">${ICON.hist}<span data-f="histw">Past flights</span></button><div class="sh-sub"><span class="sh-near" data-f="near"></span><span data-f="count"></span></div></div>
     <button class="off-note hidden" data-f="offnote" data-act="mine"></button>
     <div class="empty hidden" data-f="empty"><div class="radar"></div><div><div class="empty-title">Listening for Remote ID</div>
       <div class="empty-sub" data-f="emptysub">Drones show up here the moment the receiver hears them.</div></div></div>
+    <button class="row past-card" data-f="past" data-act="flights"><span class="pc-icon">${ICON.hist}</span><span class="pc-main"><span class="pc-name">Past flights</span><span class="pc-sub">Replay drones heard before</span></span>
+      <svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <div class="row hero-card hidden" data-f="hero" data-kind="drone">
       <div class="hc-top"><span class="hc-arrow"><svg viewBox="0 0 24 24"><path d="M12 3l6.5 17-6.5-3.6L5.5 20z" fill="currentColor"/></svg></span><div class="hc-dist" data-h="to"></div>
         <div class="hc-dir"><div class="hc-cardinal" data-h="dir"></div><div class="hc-to" data-h="tolbl"></div></div>
@@ -2489,10 +2491,10 @@
     setH(el, 'mphl', live ? 'mph' : esc(ago(S.t - d.lastSeen)));
     setH(el, 'p2d', pil && hasPos(d) ? distHtml(dist(d.pilotLat, d.pilotLon, d.lat, d.lon)) : '—');
   }
-  // the closed sheet shows the whole top card
+  // the closed sheet shows "Past flights" and the whole top card
   function fitPeek() {
-    const h = inner.querySelector('[data-f="hero"]:not(.hidden)');
-    const want = h ? Math.max(150, Math.min(300, Math.round(h.getBoundingClientRect().bottom - sheet.getBoundingClientRect().top + 12))) : 150;
+    const h = inner.querySelector('[data-f="hero"]:not(.hidden)') || inner.querySelector('[data-f="past"]');
+    const want = Math.max(150, Math.min(360, Math.round(h.getBoundingClientRect().bottom + inner.scrollTop - sheet.getBoundingClientRect().top + 9)));   // 9: the next card starts 10 below
     if (want !== S.peekH) {
       const first = S.peekH == null; S.peekH = want;
       if (S.sheet === 'peek' && !dragging()) placeSheet(stops().peek);
@@ -2510,6 +2512,8 @@
     if (nOff) setF(inner, 'offnote', `Live view is off for ${nOff === 1 ? '1 drone detector' : nOff + ' drone detectors'} <span>Change</span>`);
     const empty = inner.querySelector('[data-f="empty"]');
     empty.classList.toggle('hidden', drones.length > 0);
+    inner.querySelector('[data-f="past"]').classList.toggle('slim', drones.length > 0);   // one line once there is a drone to look at
+    inner.querySelector('[data-f="histw"]').classList.toggle('hidden', drones.length > 0);   // the slim bar's button: its words make room for the drone
     const u = st.usb || {};
     const hl = st.handhelds && st.handhelds.list || [], ios = A && A.platform === 'ios';   // an iPhone reads no USB receiver
     let es = 'Drones show up here the moment the receiver hears them.';
@@ -2829,6 +2833,8 @@
     openSet(r.dataset.go); haptic();
     if (r.dataset.go === 'privacy') showPrivacy();
   });
+  // "Past flights" is a list over the map, not a page in this panel: its back arrow comes back here
+  $('#row-past').addEventListener('click', () => { modal.classList.add('hidden'); openFlights({ back: () => modal.classList.remove('hidden') }); haptic(); });
   // The policy is one file, privacy.html, which is also the public page: its words are shown here in the app's own look
   function showPrivacy() {
     const box = $('#privacy'); if (box.firstChild) return;

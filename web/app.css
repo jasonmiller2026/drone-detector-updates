@@ -338,7 +338,7 @@ textarea:focus { border-color: rgba(255, 122, 26, .7); }
 .r-stat { text-align: right; flex: none; min-width: 42px; }
 .r-big { font-size: 18px; }
 .r-unit { font-size: 10.5px; }
-.empty { padding: 0 2px 6px; gap: 12px; }
+.empty { padding: 6px 2px; gap: 12px; }   /* 6px: the slim bar ends that far under the title line */
 .radar { width: 44px; height: 44px; }
 .empty-title { font-size: 14.5px; }
 .empty-sub { font-size: 12px; }
@@ -755,12 +755,23 @@ html, body { font-family: Inter, system-ui, -apple-system, Roboto, sans-serif; f
 
 
 /* ---------- flight replay (2026-11-11) */
-.sh-hist { align-self: center; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; margin: 0 8px 0 auto;
+.sh-hist { align-self: center; display: none; align-items: center; gap: 6px; height: 30px; padding: 0 11px; margin: 0 8px 0 auto;
   border-radius: 999px; font-size: 12.5px; font-weight: 700; background: rgba(255, 255, 255, .07); border: 1px solid var(--line2); color: var(--text); }
 .sh-hist svg { width: 16px; height: 16px; }
 .sh-hist:active { transform: scale(.96); }
-#sheet.is-mini .sh-hist span { display: none; }
-#sheet.is-mini .sh-hist { padding: 0 8px; }
+#sheet.is-mini .sh-hist { display: inline-flex; }   /* only in the slim bar: above it there is the card */
+.row.past-card { width: 100%; min-height: 64px; margin: 6px 0 10px; padding: 10px 14px; gap: 12px; text-align: left; color: var(--text); }
+.pc-icon { width: 40px; height: 40px; flex: none; border-radius: 50%; display: grid; place-items: center; color: var(--brand-hi); background: rgba(var(--brand-rgb), .18); }
+.pc-icon svg { width: 24px; height: 24px; }
+.pc-main { flex: 1; min-width: 0; }
+.pc-name { display: block; font-size: 17px; font-weight: 700; letter-spacing: -.01em; }
+.pc-sub { display: block; margin-top: 1px; font-size: 13px; font-weight: 500; color: var(--muted); }
+.row.past-card.slim { min-height: 48px; padding: 6px 14px 6px 10px; border-radius: 18px; }
+.past-card.slim .pc-icon { width: 34px; height: 34px; }
+.past-card.slim .pc-icon svg { width: 21px; height: 21px; }
+.past-card.slim .pc-name { font-size: 16px; }
+.past-card.slim .pc-sub { display: none; }
+[data-theme="light"] .pc-icon { color: var(--brand-dk); }
 .pill.replay { color: #e0f2fe; background: rgba(56, 189, 248, .3); }
 .rp-bar { display: flex; align-items: center; gap: 10px; margin: -2px 0 14px; }
 .rp-play { flex: none; width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; color: #061018;
