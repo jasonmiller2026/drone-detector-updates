@@ -12,6 +12,7 @@
   --pilot: #a78bfa;
   --pilot-soft: rgba(167, 139, 250, .16);
   --me: #3b82f6;
+  --sky: #1c93ea;
   --ok: #22c55e;
   --warn: #f5a524;
   --bad: #ef4444;
@@ -851,7 +852,7 @@ body.is-3d #controls .c3d { display: grid; }
 .hh-row .hh-ready { color: var(--brand); font-weight: 650; }
 .hh-note { margin-top: 8px; font-size: 13px; color: #fbbf24; }
 .hh-ok { color: var(--muted); font-size: 12.5px; margin-top: 4px; line-height: 1.45; }
-.hh-bad { color: #f87171; font-weight: 650; }
+.hh-bad { color: #f87171; font-weight: 650; } [data-theme="light"] .hh-bad { color: #b91c1c; }
 .hh-set { padding: 11px 2px; border-bottom: 1px solid var(--line); }
 .hh-set .slider-row { margin-top: 6px; }
 [data-theme="light"] .hh-row { background: rgba(15,23,42,.05); }
@@ -974,5 +975,13 @@ body.is-3d #controls .c3d { display: grid; }
 /* how a drone detector reaches this phone: a phone with waves (Bluetooth), a cloud. In the header, the list and on its page */
 svg.path { display: inline-block; width: 14px; height: 14px; flex: none; vertical-align: -2px; margin-right: 5px; }
 .st-path { display: flex; gap: 4px; flex: none; } .st-path:empty { display: none; }
-.st-path svg.path { margin: 0; vertical-align: 0; }
-@media (max-width: 399px) { .st-path { display: none; } #st-text { font-size: 12px; } }   /* the words and the count come first */
+.st-path { align-items: center; } .st-path svg.path { margin: 0; }
+svg.path.cloud-on, svg.path.cloud-off, svg.path.near-on { width: 18px; height: 18px; vertical-align: -4px; } .near-on { color: var(--sky); } .cloud-on .sky { fill: var(--sky); stroke: var(--sky); }
+.cloud-off { fill: #fff; stroke: #fff; } [data-theme="light"] .cloud-off { stroke: var(--muted); }
+/* each one's battery and signal */
+svg.batt { width: 21px; height: 17px; vertical-align: -4px; } .batt .charge { fill: var(--ok); } .batt.low .charge { fill: var(--warn); } .batt.flat .charge { fill: var(--bad); } .batt.none { opacity: .65; }
+.hh-ok svg.path { width: 21px; margin-right: 7px; }   /* one column on its own page */
+svg.signal { width: 16px; height: 16px; vertical-align: -3px; color: var(--text); } .signal .off { opacity: .28; }
+.dd-meters { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; } .dd-how svg:last-child { margin-right: 0; }
+.dd-meters span { white-space: nowrap; font-variant-numeric: tabular-nums; }
+@media (max-width: 399px) { #st-text { font-size: 12px; } }

@@ -74,53 +74,75 @@ window.RIDmine = (function () {
   }
   const seen = d => !d.checkedInAt ? 'Hasn’t connected to the cloud yet' : d.silent ? `Not heard from since ${when(d.checkedInAt)}` : `Checked in ${ago(d.checkedInAt)}`;
   const bars = r => r > -60 ? 'Strong signal' : r > -75 ? 'Good signal' : 'Weak signal';
-  const TODO = { 'no-permission': IOS ? 'allow Bluetooth' : 'allow Nearby devices', 'bluetooth-off': 'turn on Bluetooth', 'location-off': 'turn on Location', 'no-bluetooth': 'this phone has no Bluetooth',
+  const TODO = { 'no-permission': IOS ? 'allow Bluetooth' : 'allow Nearby devices', 'bluetooth-off': 'turn on Bluetooth', 'location-off': 'turn on Location', 'no-bluetooth': 'no Bluetooth',
     'old-app': 'update the app', full: 'waiting for a free place', connecting: 'connecting…' };
-  const linkWord = l => l.state === 'approved' ? 'Connected via Bluetooth' : `Paired with this phone · ${TODO[l.state] || 'not connected'}`;
+  const linkWord = l => l.state === 'approved' ? 'Bluetooth' : `Paired with this phone · ${TODO[l.state] || 'not connected'}`;
   const shortWord = l => { const t = l.state === 'approved' ? 'connected' : TODO[l.state] || 'not connected'; return t[0].toUpperCase() + t.slice(1); };   // in the list
   const stopped = v => v === 'fault' || v === 'down';
-  // ---------- how one reaches this phone: the same words in the header, the list and on its page (hand-20)
+  // ---------- how one reaches this phone: the same icons in the header, in the list and on its page (hand-20). Only its page names them
   const icon = d => `<svg class="path" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
-  const NEAR = icon('<rect x="3" y="3.5" width="9.5" height="17" rx="2.4"/><path d="M16 9.2a4.4 4.4 0 0 1 0 5.6M19.2 6.4a8.6 8.6 0 0 1 0 11.2"/>');   // not Bluetooth's own sign, which needs a licence
-  const CLOUD = icon('<path d="M7 18.8a4.6 4.6 0 0 1-.5-9.2 6 6 0 0 1 11.4 1.3 4 4 0 0 1-.6 7.9z"/>');
+  const NEAR = icon('<rect x="3" y="3.5" width="9.5" height="17" rx="2.4"/><path d="M16 9.2a4.4 4.4 0 0 1 0 5.6M19.2 6.4a8.6 8.6 0 0 1 0 11.2"/>').replace('class="path" viewBox="0 0 24 24" aria-hidden="true"', 'class="path near-on" viewBox="0 0 24 24" role="img" aria-label="Connected via Bluetooth"');   // not Bluetooth's own sign, which needs a licence
+  const CLOUD_PATH = 'M7 18.8a4.6 4.6 0 0 1-.5-9.2 6 6 0 0 1 11.4 1.3 4 4 0 0 1-.6 7.9z';
+  const CLOUD_OFF = `<svg class="path cloud-off" viewBox="0 0 24 24" role="img" aria-label="Not connected via cloud" stroke-width="2.2" stroke-linejoin="round"><path d="${CLOUD_PATH}"/></svg>`;
+  const CLOUD = `<svg class="path cloud-on" viewBox="0 0 24 24" role="img" aria-label="Connected via cloud" fill="none" stroke-linecap="round" stroke-linejoin="round"><path class="sky" d="${CLOUD_PATH}" stroke-width="2.2"/><path d="M8.2 13.6l2.7 2.7 4.7-5" stroke="#fff" stroke-width="2.3"/></svg>`;
   const viaCloud = x => !!x.acct && hasPlan() && x.acct.online && !x.acct.silent && !cloud.offline();
-  const pathWord = (bt, net) => bt && net ? 'Bluetooth and cloud' : `Connected via ${bt ? 'Bluetooth' : 'cloud'}`;
   const pathIcons = (bt, net) => (bt ? NEAR : '') + (net ? CLOUD : '');
+  // ---------- battery and signal, for each detector (manage-4); the header shows the signal of an only one (hand-20)
+  const batteryIcon = pct => `<svg class="path batt${pct == null ? ' none' : pct <= 10 ? ' flat' : pct <= 20 ? ' low' : ''}" viewBox="0 0 30 24" role="img" aria-label="Battery" fill="none"><rect x="2" y="5.5" width="22" height="13" rx="3.6" stroke="currentColor" stroke-width="2"/><path d="M27 10v4" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>${
+    pct == null ? '' : `<rect class="charge" x="4.6" y="8.1" width="${(16.8 * Math.max(8, Math.min(100, pct)) / 100).toFixed(1)}" height="7.8" rx="1.6"/>`}</svg>`;
+  // As many bars as an Android phone shows for the same signal, in dBm
+  const STEPS = { cell: [-128, -118, -108, -98], 'Wi-Fi': [-88, -77, -66, -55] }, HOW = ['No', 'Weak', 'Fair', 'Good', 'Strong'];
+  const signal = (kind, dbm) => dbm == null ? null : { kind, level: STEPS[kind].filter(s => dbm >= s).length };
+  const signalWord = s => `${HOW[s.level]} ${s.kind} signal`;
+  const signalIcon = s => `<svg class="path signal" viewBox="0 0 24 24" role="img" aria-label="${signalWord(s)}" fill="currentColor">${[1, 2, 3, 4].map(n =>
+    `<rect${n > s.level ? ' class="off"' : ''} x="${n * 5.6 - 3.8}" y="${20 - n * 4.2}" width="4" height="${n * 4.2}" rx="1.3"/>`).join('')}</svg>`;
+  /** The signal of what it reaches the cloud over. None while nobody knows it. */
+  function signalOf(x) {
+    const c = viaCloud(x) && x.acct.signal, far = c ? signal(c.via === 'wifi' ? 'Wi-Fi' : 'cell', c.dbm) : null;
+    if (!linked(x)) return far;
+    const net = (x.link.hb || {}).net || {};
+    if (net.via === 'wifi') return far && far.kind === 'Wi-Fi' ? far : null;   // over Bluetooth it doesn't say how strong its Wi-Fi is
+    return signal('cell', net.lte_rsrp) || (net.lte === 'searching' ? { kind: 'cell', level: 0 } : null);
+  }
+  // ---------- what a fault means for its owner. A grave one stops it hearing drones or keeping them (hand-13): red, and in the header.
+  // The rest are a plain line on its own page. Its battery-level chip (`gauge`) shows as a battery with no level.
+  const GRAVE = { wifi_receiver: 'Wi-Fi receiver down', bt_receiver: 'Bluetooth receiver down', storage: 'Can’t save what it hears', txflag: 'May be missing drones' };
+  const MINOR = { gauge: '', charger: 'It may not charge', rtc: 'Its clock may be wrong after it was off', gnss_down: 'Its GPS isn’t working', lte_down: 'Its cell connection isn’t working', se_missing: 'Its security chip isn’t answering' };
   /** Battery, receivers, faults and software: from the detector itself when it is connected to this phone, else as the cloud last heard. */
   function health(x) {
-    const RX = [['wifi', 'Wi-Fi', 'wifi_receiver'], ['bt', 'Bluetooth', 'bt_receiver']], d = x.acct, l = x.link;
+    const RX = [['wifi', 'Wi-Fi'], ['bt', 'Bluetooth']], d = x.acct, l = x.link;
     if (linked(x)) {
       const hb = l.hb || {}, rx = hb.rx || {};
-      return { bat: hb.bat, rx: RX.filter(([k]) => rx[k]).map(([k, n]) => [n, rx[k].health, rx[k].faults || []]), more: [], sw: (l.fw || {}).s3 };
+      return { bat: hb.bat, rx: RX.filter(([k]) => rx[k]).map(([k, n]) => [n, rx[k].health, rx[k].faults || []]), codes: hb.faults || [], sw: (l.fw || {}).s3 };
     }
-    if (!d) return { rx: [], more: [], sw: ((l || {}).fw || {}).s3 };
+    if (!d) return { rx: [], codes: [], sw: ((l || {}).fw || {}).s3 };
     const h = d.health || {};
-    return { bat: d.battery, rx: d.checkedInAt ? RX.map(([k, n]) => [n, h['rx_' + k], []]) : [], more: d.faults.filter(f => !RX.some(([k, , code]) => code === f && stopped(h['rx_' + k]))), sw: (d.software || {}).s3 };
+    return { bat: d.battery, rx: d.checkedInAt ? RX.map(([k, n]) => [n, h['rx_' + k], []]) : [], codes: d.faults, sw: (d.software || {}).s3 };
   }
-  const battery = b => b && b.pct != null ? `Battery ${b.pct}%${b.charging ? ', charging' : ''}` : '';
-  const faults = h => h.rx.filter(r => stopped(r[1])).map(r => `${r[0]} receiver not running`).concat(h.more.length ? [`Fault: ${h.more.join(', ')}`] : []);
+  const graveOf = h => [...new Set(h.rx.filter(r => stopped(r[1])).map(r => `${r[0]} receiver down`).concat(h.codes.map(c => GRAVE[c]).filter(Boolean)))];
+  const minorOf = h => [...new Set(h.codes.filter(c => !GRAVE[c]).map(c => c in MINOR ? MINOR[c] : 'A part inside isn’t answering').filter(Boolean))];
   const why = e => !e.type ? 'No connection. This needs data.' : e.type === 'NOT_FOUND' ? 'That drone detector isn’t in your account any more.'
     : e.type === 'FORBIDDEN' ? NO_PLAN : e.type === 'UNAUTHORIZED' ? (cloud.look().catch(() => { }), NOT_YOU) : 'That didn’t work just now. Try again later.';
 
-  /** The header's words for all of them together: { text, dot, icons, on: does any reach this phone }. None when there are none. */
+  /** The header's words for all of them together: { text ('' = the icons say it), dot, icons, on: does any reach this phone }. None when there are none. */
   function reach() {
     const all = every(), show = all.filter(x => !RIDlive.off(x.serial)), n = show.length, say = (text, dot, more) => ({ text, dot, icons: '', on: false, ...more });
     const near = show.filter(linked), far = show.filter(x => !linked(x) && viaCloud(x)), c = near.length + far.length;
     if (!c && signedIn() && !ui.all && !ui.note) return say('Checking your drone detectors…', '');
-    if (!all.length) return signedIn() && !ui.all ? say('Not connected · can’t reach the cloud', 'warn') : null;
+    if (!all.length) return signedIn() && !ui.all ? say('Can’t reach the cloud', 'warn', { icons: CLOUD_OFF }) : null;
     if (!n) return say(all.length === 1 ? 'Drone detector hidden' : 'Drone detectors hidden', '');
     if (c) {
-      const up = { on: true, icons: pathIcons(near.length, show.some(viaCloud)) }, ill = [...near, ...far].find(x => faults(health(x)).length);
-      if (ill) return say((n > 1 ? ill.name + ': ' : '') + faults(health(ill))[0], 'warn', up);
-      if (n === 1) return say(pathWord(near.length, viaCloud(show[0])), 'ok', up);
-      if (near.length && far.length) return c < n ? say(`${c} of ${n} connected`, 'ok', up) : say(`${near.length} via Bluetooth, ${far.length} via cloud`, 'ok', { on: true });
-      return say(`${c < n ? `${c} of ${n}` : `${n} connected`} via ${near.length ? 'Bluetooth' : 'cloud'}`, 'ok', up);
+      const s = all.length === 1 && signalOf(show[0]);   // with several, each one's signal is in the list
+      const up = { on: true, icons: pathIcons(near.length, show.some(viaCloud)) + (s ? signalIcon(s) : '') }, ill = [...near, ...far].find(x => graveOf(health(x)).length);
+      if (ill) return say(n > 1 ? `${ill.name} needs attention` : graveOf(health(ill))[0], 'warn', up);
+      return say(n === 1 ? '' : c < n ? `${c} of ${n} connected` : `${n} connected`, 'ok', up);   // one: the icons say it all
     }
     const links = show.filter(x => x.link).map(x => x.link.state), acct = show.filter(x => x.acct), last = Math.max(0, ...acct.map(x => x.acct.checkedInAt || 0)), todo = links.find(s => TODO[s] && s !== 'connecting');
     if (!todo && links.some(s => s === 'connecting' || s === 'pairing')) return say('Connecting to the drone detector…', 'warn');
     const why = todo ? TODO[todo] : acct.length && cloud.offline() ? 'can’t reach the cloud' : acct.length && !hasPlan() && !links.length ? 'no cloud plan'
-      : last && hasPlan() ? `last seen ${ago(last)}` : links.length ? (n === 1 ? 'looking for it…' : 'looking for them…') : 'never been online';
-    return say(`${n === 1 ? 'Not' : 'None'} connected · ${why}`, 'warn');
+      : last && hasPlan() ? n > 1 ? 'none connected' : `last seen ${ago(last)}` : links.length ? (n === 1 ? 'looking for it…' : 'looking for them…') : 'never been online';
+    if (acct.length && !todo) return say(why[0].toUpperCase() + why.slice(1), 'warn', { icons: CLOUD_OFF });   // the white cloud says it isn't connected
+    return say(`${n === 1 ? 'Not' : 'None'} connected · ${why}`, 'warn', { icons: acct.length ? CLOUD_OFF : '' });
   }
 
   // ------------------------------------------------------------------ what it draws
@@ -136,10 +158,11 @@ window.RIDmine = (function () {
   const canHide = x => !!x.serial && (x.link ? RIDlive.paired : hasPlan());
   function row(x, full) {
     const h = health(x), d = x.acct, on = linked(x), sub = (t, red) => `<div class="set-sub${red ? ' hh-bad' : ''}">${t}</div>`;
-    const pct = h.bat && h.bat.pct != null && (on || !d.silent) ? ` · battery ${h.bat.pct}%` : '';
-    const net = viaCloud(x), heard = d && (d.silent || !d.checkedInAt ? seen(d) : `Last seen ${ago(d.checkedInAt)}`);
-    let lines = on || net ? sub(pathIcons(on, net) + pathWord(on, net) + pct) : (x.link ? sub(shortWord(x.link)) : '') + (d ? sub(heard + pct, d.silent) : '');
-    lines += faults(h).map(f => sub(esc(f), true)).join('');
+    const s = signalOf(x), net = viaCloud(x), meters = (on || net ? `<span class="dd-how">${pathIcons(on, net)}</span>` : '') + (h.bat && (on || !d.silent) ? `<span>${batteryIcon(h.bat.pct)}${h.bat.pct == null ? 'No battery level' : h.bat.pct + '%'}</span>` : '') + (s ? `<span>${signalIcon(s)}${s.kind === 'cell' ? 'Cell' : s.kind}</span>` : '');
+    const heard = d && (d.silent || !d.checkedInAt ? seen(d) : `Last seen ${ago(d.checkedInAt)}`);
+    let lines = on || net ? '' : (x.link ? sub(shortWord(x.link)) : '') + (d ? sub(CLOUD_OFF + heard, d.silent) : '');
+    if (meters) lines += `<div class="set-sub dd-meters">${meters}</div>`;
+    lines += graveOf(h).map(f => sub(esc(f), true)).join('');
     if (canHide(x) && RIDlive.off(x.serial)) lines += sub('Not on your map');
     const live = full && canHide(x) ? `<label class="dd-live"><input type="checkbox" data-dd-live="${esc(x.serial)}" aria-label="Show what ${esc(x.name)} hears on the map"${RIDlive.off(x.serial) ? '' : ' checked'}><span class="sw"></span></label>` : '';
     return `<div class="set go dd-row" role="button" tabindex="0" data-dd-one="${esc(x.key)}"><div><div class="set-name">${esc(x.name)}</div>${lines}</div>${live}${CHEV}</div>`;
@@ -196,9 +219,11 @@ window.RIDmine = (function () {
   function topHtml(x) {
     const h = health(x), d = x.acct, on = linked(x), l = x.link, red = t => `<span class="hh-bad">${esc(t)}</span>`;
     const heard = on && state().t - (l.lastDrone || 0) < 15 ? ' · hearing a drone now' : '';
-    const cloudWord = !d ? '' : viaCloud(x) ? `${CLOUD}Connected via cloud · c${seen(d).slice(1)}` : d.silent ? red(seen(d)) : d.checkedInAt ? `Not connected to the cloud · last seen ${ago(d.checkedInAt)}` : seen(d);
-    const rx = h.rx.map(([n, v, f]) => stopped(v) ? red(`${n} receiver not running${f.length ? ` (${f.join(', ')})` : ''}`) : `${n} receiver ${v === 'ok' ? 'OK' : 'not reported yet'}`).join(' · ');
-    const lines = [l ? (on ? NEAR : '') + linkWord(l) + heard : '', cloudWord, battery(h.bat), rx, h.more.length ? red(`Fault: ${h.more.join(', ')}`) : '', [x.serial ? `Serial ${esc(x.serial)}` : '', d && !on && h.sw ? `software ${esc(h.sw)}` : ''].filter(Boolean).join(' · ')];
+    const cloudWord = !d ? '' : viaCloud(x) ? `${CLOUD}Cloud · c${seen(d).slice(1)}` : CLOUD_OFF + (d.silent ? red(seen(d)) : d.checkedInAt ? `Not connected to the cloud · last seen ${ago(d.checkedInAt)}` : seen(d));
+    const rx = h.rx.map(([n, v, f]) => stopped(v) ? red(`${n} receiver down${f.length ? ` (${f.join(', ')})` : ''}`) : `${n} receiver ${v === 'ok' ? 'OK' : 'not reported yet'}`).join(' · ');
+    const s = signalOf(x), b = h.bat && (on || !d.silent) ? h.bat : null;
+    const battery = !b ? '' : batteryIcon(b.pct) + (b.pct == null ? 'No battery level · it still hears drones' : `Battery ${b.pct}%${b.charging ? ', charging' : ''}`);
+    const lines = [l ? (on ? NEAR : '') + linkWord(l) + heard : '', cloudWord, battery, s ? signalIcon(s) + signalWord(s) : '', rx, ...graveOf(h).filter(w => !h.rx.some(r => stopped(r[1]) && w.startsWith(r[0] + ' receiver'))).map(red), ...minorOf(h), [x.serial ? `Serial ${esc(x.serial)}` : '', d && !on && h.sw ? `software ${esc(h.sw)}` : ''].filter(Boolean).join(' · ')];
     const beep = on || (d && hasPlan() && canChange());
     let t = `<div class="hh-ok">${lines.filter(Boolean).join('<br>')}</div>`;
     if (l && l.state === 'full') t += `<div class="set-sub dd-gap">This phone is connected to as many drone detectors as its Bluetooth can hold. This one connects by itself when a place is free.</div>`;

@@ -2746,7 +2746,8 @@
     const extra = [], alone = !st.demo && (u.state === 'no-device' || !u.state), ios = A && A.platform === 'ios';
     const dd = !st.detectors && !st.demo && window.RIDmine ? RIDmine.reach() : null;
     let extraOk = !!(dd && dd.on);   // something besides the USB receiver is listening
-    if (dd) extra.push(alone || /detector/.test(dd.text) ? dd.text : 'Drone detector: ' + dd.text.replace(/^(Connected|Not|None)\b/, w => w.toLowerCase()));
+    if (dd && !dd.text) { if (!alone) extra.push('Drone detector connected'); }   // on its own, its icons say it
+    else if (dd) extra.push(alone || /detector/.test(dd.text) ? dd.text : 'Drone detector: ' + dd.text.replace(/^(Connected|Not|None)\b/, w => w.toLowerCase()));
     const rd = !st.detectors && st.rider && st.rider.state !== 'off' ? st.rider : null;   // Dronetag RIDER over Bluetooth
     const rOk = !!rd && rd.state === 'connected';
     if (rd) {
@@ -2768,7 +2769,7 @@
       if (pOk) extraOk = true;
     }
     const listening = cls === 'ok' || st.demo || extraOk;
-    if (extra.length) {
+    if (extra.length || (dd && alone)) {
       const eTxt = extra.join(' · ');
       if (alone) { txt = eTxt; cls = dd && !rOk ? dd.dot : extraOk ? 'ok' : 'warn'; }   // with a drone detector, the dot is about that one
       else txt = txt ? txt + ' · ' + eTxt : eTxt;
@@ -2778,9 +2779,13 @@
     if (nAc) txt += ' · ' + nAc + (nAc === 1 ? ' plane' : ' planes');
     $('#st-dot').className = 'dot ' + cls;
     $('#st-text').textContent = txt;
-    const icons = dd && alone ? dd.icons : '', path = $('#st-path');
-    if (path.was !== icons) path.innerHTML = path.was = icons;
     $('#demo-chip').classList.toggle('hidden', !st.demo);
+    // The words and the count come first: icons that leave no room for them go, the signal first
+    const icons = dd && alone ? dd.icons : '', path = $('#st-path'), was = [icons, txt, innerWidth].join('|');
+    if (path.was !== was) {
+      path.innerHTML = icons; path.was = was;
+      for (const words = $('#st-text'); path.lastChild && words.scrollWidth > words.clientWidth + 1;) path.lastChild.remove();
+    }
   }
   let bannerTimer = 0;
   function showBanner(a) {
@@ -2795,7 +2800,7 @@
 
   // ------------------------------------------------------------------ settings
   const modal = $('#settings');
-  $('#btn-settings').addEventListener('click', () => { syncSettings(); modal.classList.remove('hidden'); openSet('main'); setBody.scrollTop = 0; haptic(); });
+  $('#btn-settings').addEventListener('click', () => { syncSettings(); modal.classList.remove('hidden'); openSet('main'); if (window.RIDmine) RIDmine.tick(); setBody.scrollTop = 0; haptic(); });
   // ---------- Settings is a few titled cards; a row opens its own page in the same panel (spec see-26). Back goes to where
   // it was opened from, and the cards are where the user left them; the X or a swipe down closes the panel from any page.
   const setBody = modal.querySelector('.modal-body');
