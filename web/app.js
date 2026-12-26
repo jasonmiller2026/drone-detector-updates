@@ -9,7 +9,7 @@
     settings: { labels: true, trail3d: true, aircraft: true, demo: false, alertSound: true, keepScreenOn: true, airspace: true, wind: true },
     mapReady: false, safeTop: 0, safeBottom: 0,
   };
-  const mk = { drone: new Map(), pilot: new Map(), ac: new Map(), me: null };
+  const mk = { drone: new Map(), pilot: new Map(), ac: new Map(), det: new Map(), me: null };
 
   // ------------------------------------------------------------------ helpers
   const rad = x => x * Math.PI / 180;
@@ -300,10 +300,11 @@
     // Terrain is switched on only in 3D view (apply3d). In 2D it made the drone and pilot icons
     // jump around while zooming, as coarser or finer elevation tiles loaded under them.
     const src = (id, extra) => map.addSource(id, Object.assign({ type: 'geojson', data: EMPTY }, extra || {}));
-    ['sua', 'nofly', 'stadium', 'laanc', 'topilot', 'meacc', 'airtrails', 'trailold', 'links', 'shadow', 'stalk', 'trail3d', 'drone3d', 'airspace', 'airports', 'rpghost'].forEach(id => src(id));
+    ['sua', 'nofly', 'stadium', 'laanc', 'topilot', 'reach', 'meacc', 'airtrails', 'trailold', 'links', 'shadow', 'stalk', 'trail3d', 'drone3d', 'airspace', 'airports', 'rpghost'].forEach(id => src(id));
     src('trail', { lineMetrics: true });
     PARCELS.layers();   // property lines and owner names (parcels.js), under everything else
     addAviationLayers();
+    map.addLayer({ id: 'reach', type: 'line', source: 'reach', paint: { 'line-color': '#4ade80', 'line-width': 1.6, 'line-opacity': ['case', ['get', 'on'], 0.85, 0.4] } });   // how far a drone detector hears
     map.addLayer({ id: 'meacc', type: 'fill', source: 'meacc', paint: { 'fill-color': '#3b82f6', 'fill-opacity': 0.13 } });
     // straight dashed line from you to the pilot (as the crow flies, not a road route), in that drone's colour on a dark casing
     map.addLayer({ id: 'topilot-case', type: 'line', source: 'topilot', layout: { 'line-cap': 'round', 'line-join': 'round' },
@@ -1808,7 +1809,7 @@
       m.el.classList.toggle('sel', sel);
       m.el.classList.toggle('flat', S.mode3d);
       m.el.classList.toggle('model3d', S.mode3d && DRONES3D.ok);   // the 3D model replaces the icon (still the tap target)
-      m.el.style.zIndex = sel ? 5 : live ? 3 : 1;
+      m.el.style.zIndex = sel ? 6 : live ? 4 : 2;   // over pilots and aircraft (1), which are over drone detectors (0)
       setIcon(m.img, d, m.el);
       m.hd = iconHeading(d);
       if (m.hd != null || S.mode3d) m.img.style.transform = droneXf(m.hd, b);
@@ -1853,8 +1854,74 @@
     }
     prune(mk.ac, keepA);
     map.getSource('airtrails').setData(fc(airTrails));
+    drawDetectors();
     render3d();
   }
+  /** The drone detectors whose location is switched on (manage-13). Ones closer together than their icons are wide share one icon. */
+  function drawDetectors() {
+    const groups = [], keep = new Set();
+    for (const p of window.RIDmine ? RIDmine.places() : []) {
+      const at = map.project([p.lon, p.lat]), g = groups.find(g => Math.hypot(g.at.x - at.x, g.at.y - at.y) < 44);
+      if (g) g.all.push(p); else groups.push({ at, all: [p] });
+    }
+    for (const { all } of groups) {
+      const p = all[0], id = p.serial; keep.add(id);
+      let m = mk.det.get(id);
+      if (!m) {
+        const el = document.createElement('div');
+        el.className = 'm-det'; el.setAttribute('role', 'button');
+        el.innerHTML = '<img src="img/shield-mark.png" alt=""><div class="tag"></div>';
+        const scan = document.createElement('div'); scan.className = 'm-scan'; scan.innerHTML = '<i></i>';
+        m = { el, tag: el.querySelector('.tag'), scan };
+        m.radar = new maplibregl.Marker({ element: scan, anchor: 'center', pitchAlignment: 'map', rotationAlignment: 'map' }).setLngLat([p.lon, p.lat]).addTo(map);   // flat on the ground, under every icon
+        el.addEventListener('click', e => { e.stopPropagation(); haptic(); toDetectors(m.all); });
+        m.marker = new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat([p.lon, p.lat]).addTo(map);
+        mk.det.set(id, m);
+      }
+      m.all = all;
+      m.wide = all.reduce((a, b) => (b.far || 0) > (a.far || 0) ? b : a);
+      m.marker.setLngLat([p.lon, p.lat]); m.radar.setLngLat([m.wide.lon, m.wide.lat]);
+      const text = all.length > 2 ? `${all.length} drone detectors` : all.map(p => p.name + (p.old ? ` · ${p.old}` : '')).join(', ');
+      const far = all.length === 1 && p.far ? `Heard to ${RIDplace.say(p.far)}` : '';
+      if (m.text !== text + far) { m.text = text + far; m.tag.innerHTML = esc(text) + (far && `<small>${far}</small>`); m.el.setAttribute('aria-label', far ? `${text}. ${far}` : text); }
+      m.el.classList.toggle('stale', !all.some(p => p.on));
+      m.scan.classList.toggle('on', all.some(p => p.on));
+    }
+    for (const [k, m] of mk.det) if (!keep.has(k)) m.radar.remove();
+    prune(mk.det, keep);
+    placeNames(); sizeRadar();
+  }
+  /** Each name goes under its icon, or on another side when it would cover another icon or name there. No room anywhere: it waits
+   *  until you zoom in. */
+  function placeNames() {
+    const all = [...mk.det.values()].map(m => ({ m, at: map.project(m.marker.getLngLat()), w: m.tag.offsetWidth, h: m.tag.offsetHeight }));
+    const taken = all.map(({ at }) => [at.x - 17, at.y - 21, at.x + 17, at.y + 21]);
+    for (const { m, at: { x, y }, w, h } of all) {
+      const at = { under: [x - w / 2, y + 23, x + w / 2, y + 23 + h], over: [x - w / 2, y - 23 - h, x + w / 2, y - 23], right: [x + 20, y - h / 2, x + 20 + w, y + h / 2], left: [x - 20 - w, y - h / 2, x - 20, y + h / 2] };
+      const side = all.length < 2 ? 'under' : Object.keys(at).find(k => !taken.some(t => at[k][0] < t[2] && at[k][2] > t[0] && at[k][1] < t[3] && at[k][3] > t[1]));
+      if (side) taken.push(at[side]);
+      m.el.dataset.name = side || 'none';
+    }
+  }
+  /** The radar around each one is as big on the map as the farthest it has heard a drone, and a mile until it has heard one farther
+   *  out than that (manage-14). Wider than the screen, only its ring is left. */
+  const reach = p => Math.max(MI, p.far || 0);
+  let reachKey = '';
+  function sizeRadar() {
+    if (!mk.det.size && !reachKey) return;
+    const perPx = 78271.517 / 2 ** map.getZoom(), rings = [], most = 1.2 * Math.max(mapBox.clientWidth, mapBox.clientHeight);
+    for (const m of mk.det.values()) {
+      const r = reach(m.wide) / (perPx * Math.cos(rad(m.wide.lat)));
+      m.scan.style.width = m.scan.style.height = 2 * Math.min(r, most) + 'px'; m.scan.classList.toggle('over', r > most);
+      rings.push(...m.all);
+    }
+    const key = rings.map(p => [p.lat, p.lon, p.far, p.on].join()).join(';');
+    if (key === reachKey) return;
+    reachKey = key;
+    map.getSource('reach').setData(fc(rings.map(p => poly(ring(p.lat, p.lon, reach(p), 120), { on: p.on }))));
+  }
+  map.on('zoom', () => { if (S.mapReady) sizeRadar(); });
+  map.on('zoomend', () => { if (S.mapReady && mk.det.size) drawDetectors(); });
 
   // ------------------------------------------------------------------ camera
   function flyTo(lat, lon, zoom) {
@@ -1875,6 +1942,39 @@
     const bb = pts.reduce((b, q) => [Math.min(b[0], q[0]), Math.min(b[1], q[1]), Math.max(b[2], q[0]), Math.max(b[3], q[1])], [180, 90, -180, -90]);
     map.fitBounds([[bb[0], bb[1]], [bb[2], bb[3]]], { padding: pad(), maxZoom: 16, duration: 900 });
     return true;
+  }
+  // ---------- the map opens on the drone detectors whose location is switched on (manage-13): the 50 miles around one, or all of
+  // several and never closer than that. The same each time the app comes back, until the map is moved or something is opened.
+  const FAR_M = 50 * MI;
+  let home = null;      // the map stands on this: { key, auto (the opening view), all, cam }
+  S.homeDue = true;     // go there with the next state from the phone app
+  function around(all, m, ms, auto) {
+    const la = all.map(p => p.lat), lo = all.map(p => p.lon), mid = a => (Math.min(...a) + Math.max(...a)) / 2, half = a => (Math.max(...a) - Math.min(...a)) / 2;
+    const lat = mid(la), lon = mid(lo), h = Math.max(m / M_LAT, half(la)), w = Math.max(m / (111320 * Math.cos(rad(lat))), half(lo));
+    const a = maplibregl.MercatorCoordinate.fromLngLat([lon - w, lat + h]), b = maplibregl.MercatorCoordinate.fromLngLat([lon + w, lat - h]);
+    const p = pad(), W = Math.max(120, mapBox.clientWidth - p.left - p.right), H = Math.max(120, mapBox.clientHeight - p.top - p.bottom);
+    S.homeDue = false; S.fitted = true; S.follow = false;
+    home = { key: all.map(p => p.serial).join(), auto, m, all: new Map(all.map(p => [p.serial, p])), cam: null };
+    map.easeTo({ center: new maplibregl.MercatorCoordinate((a.x + b.x) / 2, (a.y + b.y) / 2).toLngLat(), zoom: Math.log2(Math.min(W / (b.x - a.x), H / (b.y - a.y)) / 512), padding: p, duration: ms }, { home: true });
+  }
+  const camNow = () => { const c = map.getCenter(); return [c.lng, c.lat, map.getZoom()]; };
+  map.on('movestart', e => { if (e.originalEvent) S.homeDue = false; });
+  map.on('moveend', e => { if (home && e.home) home.cam = camNow(); else if (home && home.cam && camNow().some((v, i) => Math.abs(v - home.cam[i]) > .01)) home = null; });
+  map.on('resize', () => { if (home) around([...home.all.values()], home.m, 0, home.auto); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) S.homeDue = !S.sel && !S.rp; });
+  /** With every state: to the opening view when it is due, and along when one is switched on or has moved a mile. */
+  function openingView() {
+    if (S.sel || S.want || !window.RIDmine) return;
+    const all = RIDmine.places();
+    if (S.homeDue) { if (all.length) around(all, FAR_M, S.fitted ? 900 : 0, true); return; }
+    if (!home || !home.auto || !all.length || map.isMoving()) return;
+    if (all.length !== home.all.size || all.some(p => { const q = home.all.get(p.serial); return !q || dist(p.lat, p.lon, q.lat, q.lon) > MI; })) around(all, FAR_M, 900, true);
+  }
+  /** Tapped: the 50 miles around it; tapped again: its whole radar. */
+  function toDetectors(all) {
+    if (camLocked()) setCam('free', true);
+    const near = 1.1 * Math.max(...all.map(reach));
+    around(all, home && home.m === FAR_M && home.key === all.map(p => p.serial).join() ? near : FAR_M, 900, false);
   }
   function firstFit() {
     if (S.fitted || !S.mapReady) return;
@@ -2308,7 +2408,7 @@
   });
 
   function select(kind, id, fly) {
-    S.kind = kind; S.sel = id; S.view = ''; S.want = null;
+    S.kind = kind; S.sel = id; S.view = ''; S.want = null; S.homeDue = false;
     haptic();
     if (curY() > stops().half + 1) setSheet('half');   // closed or less than half open: open to half
     inner.scrollTop = 0;
@@ -2498,7 +2598,7 @@
     if (want !== S.peekH) {
       const first = S.peekH == null; S.peekH = want;
       if (S.sheet === 'peek' && !dragging()) placeSheet(stops().peek);
-      if (first && S.fitted && !S.sel) setTimeout(() => fitAll(false), 60);   // first card: re-fit so the pilot isn't under it
+      if (first && S.fitted && !S.sel) setTimeout(() => { if (home) around([...home.all.values()], home.m, 0, home.auto); else fitAll(false); }, 60);   // first card: re-fit so nothing is under it
     }
   }
   function renderList() {
@@ -2853,6 +2953,7 @@
     swap(page) { showSet(page, 0); },   // in place of the page that is open: Back skips that one
     back: setBack, title(t) { $('#set-title').textContent = t; },
     hide() { modal.classList.add('hidden'); }, show() { modal.classList.remove('hidden'); },
+    home() { S.homeDue = true; },   // a drone detector's location was switched on
   };
   modal.addEventListener('click', e => { if (e.target === modal || e.target.closest('[data-close]')) modal.classList.add('hidden'); });
 
@@ -3604,7 +3705,7 @@
       }
       renderStatus(); renderOffline();
       if (window.RIDmine) RIDmine.tick();
-      if (S.mapReady) { renderMap(); firstFit(); followCam(); }
+      if (S.mapReady) { renderMap(); openingView(); firstFit(); followCam(); }
       renderSheet(); openWanted();
       if (!WIND.at && !WIND.asked && (me() || S.mapReady)) { WIND.asked = true; loadWind(); }
       if (S.mapReady && !AV.box && !AV.busy && S.fitted) loadAviation(false);

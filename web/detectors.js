@@ -21,9 +21,43 @@ window.RIDlive = (function () {
     },
   };
 })();
+/** The drone detectors whose location shows on this phone's map (manage-13), by serial number, each with its name and the last place
+ *  it gave: { name, lat, lon, at }. Kept on the phone, so the map opens on them at once, also with no signal.
+ *  How far away it heard a drone from there (manage-14): `cloud`, what the cloud counts, and `own`: [metres, when], what this phone saw. */
+window.RIDplace = (function () {
+  const KEY = 'rid.places', SPOT_M = 300, RANGE_MS = 30 * 86400000, rad = Math.PI / 180;
+  const metres = (a, b) => 12742017.6 * Math.asin(Math.min(1, Math.sqrt(Math.sin((b.lat - a.lat) * rad / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin((b.lon - a.lon) * rad / 2) ** 2)));
+  let all = {};
+  try { all = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { }
+  const save = () => { try { if (Object.keys(all).length) localStorage.setItem(KEY, JSON.stringify(all)); else localStorage.removeItem(KEY); } catch (e) { } };
+  return {
+    on: serial => serial in all, list: () => Object.keys(all), get: serial => all[serial] || {},
+    set(serial, on, name) { if (on === serial in all) return; if (on) all[serial] = { name }; else delete all[serial]; save(); },
+    /** The newest answer counts, whichever way it came. */
+    put(serial, p) {
+      const a = all[serial]; if (!a || !Number.isFinite(p.lat) || !Number.isFinite(p.lon) || !(p.at > (a.at || 0))) return;
+      a.still = !!a.at && metres(a, p) <= SPOT_M;
+      if (!a.still) delete a.cloud, delete a.own;   // another spot: what it heard from the last one doesn't count
+      Object.assign(a, { lat: p.lat, lon: p.lon, at: p.at }); save();
+    },
+    /** What the cloud counts from where it stands now, over 30 days. */
+    count(serial, m) { const a = all[serial]; if (a && a.at && (a.cloud || null) !== m) { if (m) a.cloud = m; else delete a.cloud; save(); } },
+    /** It heard a drone at this place just now: `m` metres away as it measured that itself, or, over Bluetooth, from where it last said
+     *  it was, while it stands still. */
+    heard(serial, drone, m) {
+      const a = all[serial]; if (!a || !a.at || !Number.isFinite(drone.lat) || !Number.isFinite(drone.lon)) return;
+      const d = metres(a, drone);
+      if (m == null ? !a.still || Date.now() - a.at > 180000 || d > 65000 : Math.abs(d - m) > SPOT_M) return;
+      if (d > (this.far(serial) || 0)) { a.own = [Math.round(m == null ? d : m), Date.now()]; save(); }
+    },
+    far(serial) { const a = all[serial] || {}; return Math.max(a.cloud || 0, a.own && Date.now() - a.own[1] < RANGE_MS ? a.own[0] : 0) || null; },
+    say: m => m * 3.28084 < 1000 ? Math.round(m * 3.28084) + ' ft' : (m / 1609.344).toFixed(1) + ' mi',
+    name(serial, name) { const a = all[serial]; if (a && a.name !== name) { a.name = name; save(); } },
+  };
+})();
 window.RIDmine = (function () {
   const { esc, haptic, state } = window.RIDset, set = window.RIDset, $ = q => document.querySelector(q);
-  const LIST_MS = 60000, WAIT_MS = 3000, BEEP_TRIES = 16, ROWS = 2;   // ROWS: how many the first page of Settings shows
+  const LIST_MS = 60000, WAIT_MS = 3000, BEEP_TRIES = 16, PLACE_TRIES = 11, OLD_MS = 600000, ROWS = 2;   // ROWS: how many the first page of Settings shows
   const SETTINGS = { led_pct: ['Light brightness', 'Dim', 'Bright'], buzzer_pct: ['Buzzer loudness', 'Quiet', 'Loud'], beep_new: ['Beep on a new drone'] };
   const NO_PLAN = 'This account has no cloud plan. Without one a drone detector sends nothing to the cloud, so it can only be seen and changed on a phone connected to it.';
   const NOT_YOU = 'Only an owner or admin of this account can change its drone detectors.';
@@ -130,7 +164,7 @@ window.RIDmine = (function () {
     const near = show.filter(linked), far = show.filter(x => !linked(x) && viaCloud(x)), c = near.length + far.length;
     if (!c && signedIn() && !ui.all && !ui.note) return say('Checking your drone detectors…', '');
     if (!all.length) return signedIn() && !ui.all ? say('Can’t reach the cloud', 'warn', { icons: CLOUD_OFF }) : null;
-    if (!n) return say(all.length === 1 ? 'Drone detector hidden' : 'Drone detectors hidden', '');
+    if (!n) return say('Live view is off', '');
     if (c) {
       const s = all.length === 1 && signalOf(show[0]);   // with several, each one's signal is in the list
       const up = { on: true, icons: pathIcons(near.length, show.some(viaCloud)) + (s ? signalIcon(s) : '') }, ill = [...near, ...far].find(x => graveOf(health(x)).length);
@@ -156,6 +190,7 @@ window.RIDmine = (function () {
   function put(el, html) { if (el.was !== html && Date.now() >= hold) el.innerHTML = el.was = html; }
 
   const canHide = x => !!x.serial && (x.link ? RIDlive.paired : hasPlan());
+  const canPlace = x => !!x.serial && ((!!x.acct && hasPlan()) || (!!x.link && !!phone().places));   // an older phone app keeps a position to itself
   function row(x, full) {
     const h = health(x), d = x.acct, on = linked(x), sub = (t, red) => `<div class="set-sub${red ? ' hh-bad' : ''}">${t}</div>`;
     const s = signalOf(x), net = viaCloud(x), meters = (on || net ? `<span class="dd-how">${pathIcons(on, net)}</span>` : '') + (h.bat && (on || !d.silent) ? `<span>${batteryIcon(h.bat.pct)}${h.bat.pct == null ? 'No battery level' : h.bat.pct + '%'}</span>` : '') + (s ? `<span>${signalIcon(s)}${s.kind === 'cell' ? 'Cell' : s.kind}</span>` : '');
@@ -163,7 +198,7 @@ window.RIDmine = (function () {
     let lines = on || net ? '' : (x.link ? sub(shortWord(x.link)) : '') + (d ? sub(CLOUD_OFF + heard, d.silent) : '');
     if (meters) lines += `<div class="set-sub dd-meters">${meters}</div>`;
     lines += graveOf(h).map(f => sub(esc(f), true)).join('');
-    if (canHide(x) && RIDlive.off(x.serial)) lines += sub('Not on your map');
+    if (canHide(x) && RIDlive.off(x.serial)) lines += sub('Its drones are hidden');
     const live = full && canHide(x) ? `<label class="dd-live"><input type="checkbox" data-dd-live="${esc(x.serial)}" aria-label="Show what ${esc(x.name)} hears on the map"${RIDlive.off(x.serial) ? '' : ' checked'}><span class="sw"></span></label>` : '';
     return `<div class="set go dd-row" role="button" tabindex="0" data-dd-one="${esc(x.key)}"><div><div class="set-name">${esc(x.name)}</div>${lines}</div>${live}${CHEV}</div>`;
   }
@@ -278,11 +313,22 @@ window.RIDmine = (function () {
   }
   function moreHtml(x) {
     let h = '';
-    if (canHide(x)) h += `<label class="set"><div><div class="set-name">Show on my map</div><div class="set-sub">Off keeps its drones off your map and out of this phone’s alerts. It still saves its flights.</div></div><input type="checkbox" data-dd-live="${esc(x.serial)}"${RIDlive.off(x.serial) ? '' : ' checked'}><span class="sw"></span></label>`;
+    if (canHide(x)) h += `<label class="set"><div><div class="set-name">Show its drones</div><div class="set-sub">Off keeps its drones off your map and out of this phone’s alerts. It still saves its flights.</div></div><input type="checkbox" data-dd-live="${esc(x.serial)}"${RIDlive.off(x.serial) ? '' : ' checked'}><span class="sw"></span></label>`;
+    if (canPlace(x)) h += `<label class="set"><div><div class="set-name">Show its location</div><div class="set-sub">${placeLine(x)}</div></div><input type="checkbox" data-dd-place="${esc(x.serial)}"${RIDplace.on(x.serial) ? ' checked' : ''}><span class="sw"></span></label>`;
+    if (canPlace(x) && RIDplace.get(x.serial).at) { const m = RIDplace.far(x.serial); h += `<div class="set set-static"><div><div class="set-name">Farthest drone heard</div><div class="set-sub">From where it is now, in the last 30 days</div></div><div class="dd-value">${m ? RIDplace.say(m) : 'None yet'}</div></div>`; }
     if (x.serial) h += `<button class="set go" data-dd="past"><div><div class="set-name">Past flights</div><div class="set-sub">${x.acct && hasPlan() ? 'What it heard, also with no phone near it' : 'What it heard while connected to this phone'}</div></div>${CHEV}</button>`;
     if (linked(x)) { const w = (x.link.wifiList || {}).connected; h += `<button class="set go" data-dd="wifi"><div><div class="set-name">Wi-Fi</div><div class="set-sub">${w ? `Connected to ${esc(w)}` : 'Join it to a network'}</div></div>${CHEV}</button>`; }
     if (x.link) h += softwareHtml(x);
     return h && card(h);
+  }
+  /** Under "Show its location": how old the spot on the map is, or why there is none (manage-13). */
+  function placeLine(x) {
+    if (!RIDplace.on(x.serial)) return 'Puts it on your map. The map then opens on the 50 miles around it.';
+    const p = RIDplace.get(x.serial), c = heard.get(x.serial) || {}, bt = linked(x) && x.link.position;
+    const was = p.at ? ` The map shows where it was ${ago(p.at)}.` : '';
+    if (!linked(x) && !viaCloud(x)) return p.at ? 'Not connected.' + was : 'It shows once the drone detector is connected.';
+    if (bt ? !fixed(bt) : c.noFix) return 'No GPS position right now. It needs a clear view of the sky.' + was;
+    return p.at ? `On your map, as of ${ago(p.at)}.` : c.quiet ? 'It hasn’t said where it is yet. This phone keeps asking.' : 'Asking it where it is…';
   }
   function accountHtml(x) {
     let h = '';
@@ -335,9 +381,48 @@ window.RIDmine = (function () {
     try {
       const all = await cloud.ask('handhelds.list'); if (mine !== ui) return;
       Object.assign(ui, { all, at: Date.now(), note: '' });
-      for (const s of RIDlive.list()) if (!all.some(d => d.serial === s) && !paired().some(l => l.serial === s)) RIDlive.set(s, true);   // gone from the account
+      const gone = s => !all.some(d => d.serial === s) && !paired().some(l => l.serial === s);   // out of the account
+      for (const s of RIDlive.list()) if (gone(s)) RIDlive.set(s, true);
+      for (const s of RIDplace.list()) if (gone(s)) RIDplace.set(s, false);
+      for (const x of every()) RIDplace.name(x.serial, x.name);
     } catch (e) { if (mine === ui) ui.note = why(e); }
-    if (mine === ui) draw();
+    if (mine === ui) { draw(); locate(); }
+  }
+  // ---------- where they are (manage-13): only the ones switched on are asked, over Bluetooth and through the cloud, while the app is open
+  const heard = new Map(), askedAt = new Map(), fixed = p => p.fix >= 2 && Number.isFinite(p.lat) && Number.isFinite(p.lon);
+  let seek = 0;
+  async function locate(tries = PLACE_TRIES) {
+    const mine = ++seek, serials = RIDplace.list().filter(s => !ui.all || ui.all.some(d => d.serial === s)).slice(0, 500);
+    if (!signedIn() || !hasPlan() || !serials.length || document.hidden) return;
+    let got; try { got = await cloud.tell('handhelds.locate', { serials }); } catch (e) { return; }   // asked again with the next list
+    if (mine !== seek) return;
+    for (const p of got) { RIDplace.put(p.serial, p); RIDplace.count(p.serial, p.farthestM); heard.set(p.serial, { noFix: p.noFix, quiet: !p.waiting && !p.at }); }
+    draw();
+    if (tries && got.some(p => p.waiting)) setTimeout(() => { if (mine === seek) locate(tries - 1); }, WAIT_MS);
+  }
+  function nearby() {   // with no cell signal too
+    for (const l of paired()) {
+      if (!RIDplace.on(l.serial)) continue;
+      const p = l.position;
+      if (p && fixed(p)) RIDplace.put(l.serial, { lat: p.lat, lon: p.lon, at: p._t * 1000 });
+      const st = state(), by = 'handheld:' + l.key;
+      for (const d of st.drones || []) if (!d.demo && d.src && d.src[by] && st.t - d.src[by].last < 5) RIDplace.heard(l.serial, d);
+      if (l.state !== 'approved' || document.hidden || Date.now() - (askedAt.get(l.serial) || 0) < LIST_MS) continue;
+      askedAt.set(l.serial, Date.now()); command({ link: l }, { cmd: 'position' });
+    }
+  }
+  function showPlace(serial, on) {
+    const x = every().find(x => x.serial === serial);
+    RIDplace.set(serial, on, x ? x.name : ''); heard.delete(serial); askedAt.delete(serial);
+    if (on) { nearby(); locate(); set.home(); }
+  }
+  /** For the map: each one switched on, where it last said it was. `old`: how long ago, once that is over 10 minutes. */
+  function places() {
+    const by = new Map(every().map(x => [x.serial, x]));
+    return RIDplace.list().sort().map(s => {
+      const p = RIDplace.get(s), x = by.get(s), late = Date.now() - p.at > OLD_MS;
+      return p.at ? { serial: s, name: x ? x.name : p.name || 'Drone detector', lat: p.lat, lon: p.lon, far: RIDplace.far(s), old: late ? ago(p.at) : '', on: x ? linked(x) || viaCloud(x) : !late } : null;
+    }).filter(Boolean);
   }
   async function loadSettings() {
     const mine = asking, x = one();
@@ -407,7 +492,7 @@ window.RIDmine = (function () {
       say.busy = ''; ui.all = ui.all.filter(d => d.serial !== x.serial);
     }
     if (x.link) call('handheldForget', x.link.addr);
-    if (x.serial && !(x.acct && !out)) RIDlive.set(x.serial, true);
+    if (x.serial && !(x.acct && !out)) { RIDlive.set(x.serial, true); RIDplace.set(x.serial, false); }
     if (set.page() === 'hh' && sel && sel.key === x.key) { sel = null; set.back(); }
     hold = 0; draw(); if (out) loadList();
   }
@@ -481,8 +566,9 @@ window.RIDmine = (function () {
     if (r.dataset.ddSet === 'led_pct' && linked(x)) change(x, 'led_pct', +r.value); else { want.set(r.dataset.ddSet, { v: +r.value, at: Date.now() }); paint(r.dataset.ddSet, +r.value); }
   });
   box.addEventListener('change', e => {
-    const l = e.target.closest('[data-dd-live]'), s = e.target.closest('[data-dd-set]'), x = s && one();
+    const l = e.target.closest('[data-dd-live]'), w = e.target.closest('[data-dd-place]'), s = e.target.closest('[data-dd-set]'), x = s && one();
     if (l) { RIDlive.set(l.dataset.ddLive, l.checked); hold = Date.now() + 400; }   // let the switch slide first
+    if (w) { hold = Date.now() + 400; showPlace(w.dataset.ddPlace, w.checked); }
     if (x) { hold = Date.now() + 400; change(x, s.dataset.ddSet, s.type === 'checkbox' ? s.checked : +s.value); }
   });
 
@@ -551,7 +637,8 @@ window.RIDmine = (function () {
     /** cloud.js: { ask, tell, signedIn, hasPlan, offline, canChange, look, signIn(then) } */
     cloud(c) { cloud = c; draw(); },
     /** Called with every state from the phone app. */
-    tick: draw,
+    tick() { nearby(); draw(); },
+    places,
     /** The whole list, from the map's "Live view is off" note. */
     open() { set.open('main'); set.open('mine'); draw(); },
     /** Their role in the account, or being signed in, may have changed. */
@@ -562,6 +649,9 @@ window.RIDmine = (function () {
     flights: (serial, before) => cloud.ask('drones.history', { limit: 100, ...(serial ? { serial } : {}), ...(before ? { before } : {}) }),
     track,
     /** Signed out: nothing of the account stays on the screen or in memory. */
-    forget() { ui = fresh(); say = { note: '', beep: '', busy: '' }; turn++; asking++; hold = 0; draw(); },
+    forget() {
+      for (const s of RIDplace.list()) if (!paired().some(l => l.serial === s)) RIDplace.set(s, false);
+      heard.clear(); seek++; ui = fresh(); say = { note: '', beep: '', busy: '' }; turn++; asking++; hold = 0; draw();
+    },
   };
 })();

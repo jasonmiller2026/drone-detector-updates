@@ -148,6 +148,7 @@
     const next = new Map();
     for (const d of live.drones) {
       const was = drones.get(d.flightId), n = d.lat == null ? 0 : geoid(d.lat, d.lon);
+      if (d.farthest) RIDplace.heard(d.by.serial, d.farthest, d.farthest.m);
       next.set(d.flightId, {
         by: d.by.name, from: d.by.serial, closest: d.closestM, points: was ? was.points : new Map(), n,
         d: {
@@ -167,7 +168,6 @@
     for (const f of next.values()) for (const at of f.points.keys()) if (at < old) f.points.delete(at);
     drones = next; since = live.now;
   }
-  const MI = 1609.344, dist = m => m * 3.28084 < 1000 ? Math.round(m * 3.28084) + ' ft' : (m / MI).toFixed(1) + ' mi';
 
   /** The same drone from a second place: the newer state, and the two tracks end to end. */
   function join(a, b) {
@@ -188,7 +188,7 @@
       const id = all.has(f.d.id) ? f.d.id : idOfMac.get((f.d.mac || '').toUpperCase()) || f.d.id;
       const d = {
         ...f.d, id, lastSeen: Math.min(f.d.lastSeen, st.t), track: [...f.points.values()].sort((a, b) => a[0] - b[0]),
-        src: { [`Heard by ${f.by}${f.closest == null ? '' : `, closest ${dist(f.closest)}`}`]: { n: f.d.count, last: Math.min(f.d.lastSeen, st.t), rssi: f.d.rssi } },
+        src: { [`Heard by ${f.by}${f.closest == null ? '' : `, closest ${RIDplace.say(f.closest)}`}`]: { n: f.d.count, last: Math.min(f.d.lastSeen, st.t), rssi: f.d.rssi } },
       };
       all.set(id, all.has(id) ? join(all.get(id), d) : d);
     }
