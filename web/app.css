@@ -1027,11 +1027,11 @@ body.is-3d #controls .c3d { display: grid; }
   body.is-3d #controls .ctl { height: 42px; }   /* all seven 3D buttons fit */
 }
 
-/* how a drone detector reaches this phone: a phone with waves (Bluetooth), a cloud. In the header, the list and on its page */
+/* how a drone detector reaches this phone: a drone detector with a wave to a phone (Bluetooth), a cloud. In the header, the list and on its page */
 svg.path { display: inline-block; width: 14px; height: 14px; flex: none; vertical-align: -2px; margin-right: 5px; }
 .st-path { display: flex; gap: 4px; flex: none; } .st-path:empty { display: none; }
 .st-path { align-items: center; } .st-path svg.path { margin: 0; }
-svg.path.cloud-on, svg.path.cloud-off, svg.path.near-on { width: 18px; height: 18px; vertical-align: -4px; } .near-on { color: var(--sky); } .cloud-on .sky { fill: var(--sky); stroke: var(--sky); }
+svg.path.cloud-on, svg.path.cloud-off, svg.path.near-on { width: 18px; height: 18px; vertical-align: -4px; } svg.path.near-on { width: 25.5px; color: var(--sky); } .cloud-on .sky { fill: var(--sky); stroke: var(--sky); }
 .cloud-off { fill: #fff; stroke: #fff; } [data-theme="light"] .cloud-off { stroke: var(--muted); }
 /* each one's battery and signal */
 svg.batt { width: 21px; height: 17px; vertical-align: -4px; } .batt .charge { fill: var(--ok); } .batt.low .charge { fill: var(--warn); } .batt.flat .charge { fill: var(--bad); } .batt.none { opacity: .65; }
