@@ -843,7 +843,18 @@ html, body { font-family: Inter, system-ui, -apple-system, Roboto, sans-serif; f
 .rp-sub { color: var(--text); opacity: .85; }
 .rp-go { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: var(--dc, #cbd5e1); background: rgba(255, 255, 255, .06); font-size: 20px; }
 .rp-go svg { width: 16px; height: 16px; }
-/* past flights: how far back, and which drone detector */
+/* a drone's name (names.js): under the header of its page and of its past flights */
+.name-row { display: flex; align-items: center; gap: 12px; min-height: 40px; margin: -4px 0 12px; }
+.nr-model { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14.5px; font-weight: 550; color: var(--muted); }
+.name-row button { flex: none; display: flex; align-items: center; gap: 7px; min-height: 40px; padding: 0 15px 0 12px; border-radius: 999px; font-size: 13.5px; font-weight: 650; color: var(--text); background: rgba(255, 255, 255, .07); border: 1px solid var(--line2); }
+.name-row svg { width: 17px; height: 17px; color: var(--brand-hi); }
+[data-theme="light"] .name-row button { background: rgba(15,23,42,.05); }
+[data-theme="light"] .name-row svg { color: var(--brand); }
+/* past flights: flights or drones, how far back, and which drone detector */
+.past-tab { margin: 0 0 10px; }
+.past-tab button { flex: 1; min-height: 38px; }
+[data-f="flist"] > .rp-drone:first-child { margin-top: 14px; }   /* no day above it */
+.rp-drone .r-title > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .past-days { margin: 0 0 10px; }
 .past-days button { flex: 1; min-height: 38px; padding: 7px 4px; }
 .past-by { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 6px; }

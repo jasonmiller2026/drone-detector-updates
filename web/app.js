@@ -1,7 +1,7 @@
 /* Drone Detector - map screen. The Android app pushes the full picture once a second via RID.onState(). */
 'use strict';
 (function () {
-  const FT = 3.28084, MPH = 2.23694, MI = 1609.344, LIVE_S = 15, SHOW_S = 1800, M_LAT = 110540;
+  const FT = 3.28084, MPH = 2.23694, MI = 1609.344, LIVE_S = 15, SHOW_S = 300, M_LAT = 110540;
   const A = window.Android || null;
   const $ = (s, el) => (el || document).querySelector(s);
   const S = {
@@ -42,7 +42,17 @@
     return mk ? mk + ' drone' : 'Unknown drone';
   }
   const shortModel = d => modelOf(d).replace(/^DJI\s+/, '');
-  const isLive = d => S.t - d.lastSeen < (d.liveS || LIVE_S);   // a drone from the cloud comes in bursts (cloud.js)
+  // the name people gave this drone (names.js), else its model: wherever a drone shows, its name comes first
+  const named = d => d.demo || d.day === 'demo' ? '' : RIDnames.of(d.serial);
+  const nameOf = d => named(d) || modelOf(d);
+  const shortName = d => { const n = named(d); return !n ? shortModel(d) : n.length > 18 ? n.slice(0, 17).trim() + '…' : n; };   // for the map's tags
+  const heard = d => S.t - d.lastSeen < (d.liveS || LIVE_S);   // a drone from the cloud comes in bursts (cloud.js)
+  const landedAt = d => RIDlanding.landedAt(d, !heard(d));     // when it came down after a flight, or null (landing.js)
+  const isLive = d => heard(d) && landedAt(d) == null;         // a landed drone that is still switched on is not live
+  const since = d => { const l = landedAt(d); return l != null ? l : d.lastSeen; };
+  // 5 min after it landed or was last heard, a drone leaves the map and the list. The one whose page is open stays: someone may be driving to its pilot
+  const gone = d => !d.replay && S.t - since(d) > SHOW_S && !(S.kind === 'drone' && S.sel === d.id);
+  const pillOf = d => d.demo ? ['demo', 'DEMO'] : isLive(d) ? ['live', 'LIVE'] : ['lost', landedAt(d) != null ? 'LANDED' : 'LOST'];
   // Each drone keeps one color for the session, shared by its icon, pilot, connecting line and path.
   // Order (Jason): green, blue, red, orange, yellow, then purple and the rest.
   // drone colours in the order drones show up. First is aqua (2026-11-11: lime blended into green fields; Jason: "a different color");
@@ -99,6 +109,7 @@
     fit: '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     hist: '<svg viewBox="0 0 24 24"><path d="M4.6 12.4A7.5 7.5 0 1 0 6.8 6.6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M5.6 3.6v3.8h3.8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 8v4.4l2.9 1.8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     play: '<svg viewBox="0 0 24 24"><path d="M8 5.2v13.6L19 12z" fill="currentColor"/></svg>',
+    pen: '<svg viewBox="0 0 24 24"><path d="M4.5 19.5l.9-3.9L16.2 4.8a1.9 1.9 0 0 1 2.7 0l.3.3a1.9 1.9 0 0 1 0 2.7L8.4 18.6z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></svg>',
     pause: '<svg viewBox="0 0 24 24"><path d="M6.8 5h3.7v14H6.8zM13.5 5h3.7v14h-3.7z" fill="currentColor"/></svg>',
   };
 
@@ -371,7 +382,7 @@
     if (ap.length) { S.apt = ap[0].properties; S.aptLL = ap[0].geometry.coordinates; select('apt', S.apt.code || S.apt.IDENT, false); return; }
     const lines = PARCELS.lines(e.lngLat).concat((S.settings.airspace !== false ? avLines(e.point) : []).slice(0, 5));
     if (lines.length) spotCard(e.lngLat, lines); else if (spotPop) { spotPop.remove(); spotPop = null; }
-    if (S.sel && !S.rp && !camLocked()) { RPF.back = null; deselect(); } else if (sheetOpen()) setSheet('peek');
+    if (S.sel && !S.rp && !camLocked()) { RPF.back = RPF.up = null; deselect(); } else if (sheetOpen()) setSheet('peek');
   });
   // a one-finger drag takes over from Follow; two fingers (turn, tilt, pinch) keep following
   map.on('dragstart', e => {
@@ -722,7 +733,7 @@
       return g;
     };
     for (const d of S.st.drones) {
-      if (!hasPos(d) || S.t - d.lastSeen > SHOW_S) continue;
+      if (!hasPos(d) || gone(d)) continue;
       const r = smoothPath(d);
       if (!r || r.P.length < 2) continue;
       let P = r.P;
@@ -968,7 +979,7 @@
       const zoff = maplibregl.MercatorCoordinate.fromLngLat(map.getCenter(), map.transform.elevation || 0).z;
       const items = [];
       for (const d of S.st.drones) {
-        if (!hasPos(d) || S.t - d.lastSeen > SHOW_S) continue;
+        if (!hasPos(d) || gone(d)) continue;
         const Z = droneZ(d, d.lat, d.lon, d.height);
         if (Z.z == null) continue;
         const mesh = meshFor(d), live = isLive(d), P = this.posed(d, live, dt);
@@ -1041,7 +1052,7 @@
     const m = mpp(), s = Math.min(120, Math.max(3, m * 34)), w = Math.min(10, Math.max(0.6, m * 3.2));
     const drones = [], trail = [], stalk = [], shadow = [];
     for (const d of S.st.drones) {
-      if (!hasPos(d) || S.t - d.lastSeen > SHOW_S) continue;
+      if (!hasPos(d) || gone(d)) continue;
       const live = isLive(d), h = droneZ(d, d.lat, d.lon, d.height).above;   // stalk: from the ground under it up to the drone
       // (the block model from droneModel() is no longer drawn: the detailed icon floats at the drone's height instead)
       // (the floating path is now drawn by PATH3D)
@@ -1731,7 +1742,7 @@
   function updToPilot() {
     const p = me(), src = map.getSource('topilot'); if (!src) return;
     const d = selDrone() || (S.heroId && S.st ? S.st.drones.find(x => x.id === S.heroId) : null);
-    const show = p && d && hasPilot(d) && S.t - d.lastSeen <= SHOW_S && dist(p.lat, p.lon, d.pilotLat, d.pilotLon) <= FAR_M;   // from another state it only crosses the map
+    const show = p && d && hasPilot(d) && !gone(d) && dist(p.lat, p.lon, d.pilotLat, d.pilotLon) <= FAR_M;   // from another state it only crosses the map
     const key = show ? [p.lat.toFixed(5), p.lon.toFixed(5), d.pilotLat.toFixed(5), d.pilotLon.toFixed(5), dcol(d)].join() : '';
     if (key === S.toPilotKey) return;
     S.toPilotKey = key;
@@ -1759,7 +1770,7 @@
     // drones, pilots, trails, links
     const keepD = new Set(), keepP = new Set(), trailLive = [], trailOld = [], links = [];
     for (const d of st.drones) {
-      if (!hasPos(d) || S.t - d.lastSeen > SHOW_S) continue;
+      if (!hasPos(d) || gone(d)) continue;
       const live = isLive(d), sel = S.kind === 'drone' && S.sel === d.id;
       keepD.add(d.id);
       const m = droneMarker(d);
@@ -1773,7 +1784,7 @@
       setIcon(m.img, d, m.el);
       m.hd = iconHeading(d);
       if (m.hd != null || S.mode3d) m.img.style.transform = droneXf(m.hd, b);
-      const tag = `<b>${esc(shortModel(d))}</b> · ${ft(d.height)} ft`;
+      const tag = `<b>${esc(shortName(d))}</b> · ${ft(d.height)} ft`;
       if (m.tag.innerHTML !== tag) m.tag.innerHTML = tag;
       m.el.style.setProperty('--dc', dcol(d));
       const sp = smoothPath(d);
@@ -1784,7 +1795,7 @@
         pm.marker.setLngLat([d.pilotLon, d.pilotLat]);
         pm.el.classList.toggle('stale', !live);
         pm.el.style.setProperty('--dc', dcol(d));
-        const pt = st.drones.filter(hasPilot).length > 1 ? `Pilot · ${esc(shortModel(d))}` : 'Pilot';
+        const pt = st.drones.filter(hasPilot).length > 1 ? `Pilot · ${esc(shortName(d))}` : 'Pilot';
         if (pm.tag.innerHTML !== pt) pm.tag.innerHTML = pt;
         if (live) links.push({ type: 'Feature', properties: { color: dcol(d) }, geometry: { type: 'LineString', coordinates: [[d.pilotLon, d.pilotLat], [d.lon, d.lat]] } });
       }
@@ -1900,7 +1911,7 @@
     const st = S.st; if (!st) return;
     const pts = [];
     for (const d of st.drones) {
-      if (!hasPos(d) || (onlyLive && !isLive(d)) || S.t - d.lastSeen > SHOW_S) continue;
+      if (!hasPos(d) || (onlyLive && !isLive(d)) || gone(d)) continue;
       pts.push([d.lon, d.lat]);
       if (hasPilot(d)) pts.push([d.pilotLon, d.pilotLat]);
     }
@@ -2019,7 +2030,7 @@
   function openSky(d) {
     if (!skyOk() || !S.st) return;
     const p = me(), ctx = { sel: d && hasPos(d) ? d.id : null, gO: p ? groundOf3d(p.lat, p.lon) : null, next: cNext, drones: {} };
-    for (const x of S.st.drones) ctx.drones[x.id] = { c: dcol(x), n: shortModel(x), tg: hasPos(x) ? takeoffGround(x) : null };
+    for (const x of S.st.drones) ctx.drones[x.id] = { c: dcol(x), n: shortName(x), tg: hasPos(x) ? takeoffGround(x) : null };
     if (window.__skyNoCam) ctx.nocam = true;   // test screenshots with no camera picture of the surroundings
     log('SKY', `open${ctx.sel ? ' for one drone' : ''}, ground here ${ctx.gO == null ? 'unknown' : 'known'}`);
     A.openSky(JSON.stringify(ctx));
@@ -2144,7 +2155,7 @@
     if (mode === 'overview') {
       const pts = [];
       if (d) { for (const q of d.track || []) pts.push([q[2], q[1]]); pts.push([d.lon, d.lat]); if (hasPilot(d)) pts.push([d.pilotLon, d.pilotLat]); }
-      else for (const x of S.st.drones) if (hasPos(x) && S.t - x.lastSeen <= SHOW_S) { pts.push([x.lon, x.lat]); if (hasPilot(x)) pts.push([x.pilotLon, x.pilotLat]); }
+      else for (const x of S.st.drones) if (hasPos(x) && !gone(x)) { pts.push([x.lon, x.lat]); if (hasPilot(x)) pts.push([x.pilotLon, x.pilotLat]); }
       if (pts.length) {
         const bb = pts.reduce((b, q) => [Math.min(b[0], q[0]), Math.min(b[1], q[1]), Math.max(b[2], q[0]), Math.max(b[3], q[1])], [180, 90, -180, -90]);
         const has = map.getPadding(), more = Object.fromEntries(Object.entries(pad()).map(([k, v]) => [k, v - (has[k] || 0)]));   // it adds this to the margin the map has
@@ -2164,7 +2175,7 @@
     const d = camTarget();
     let h = '';
     if (!S.mode3d) h = '';
-    else if (CAM.mode === 'orbit') h = `Drag to circle ${d ? esc(shortModel(d)) : 'the drone'} · pinch to zoom`;
+    else if (CAM.mode === 'orbit') h = `Drag to circle ${d ? esc(shortName(d)) : 'the drone'} · pinch to zoom`;
     else if (CAM.mode === 'follow') h = 'Behind the drone, looking where it is going';
     else if ((CAM.mode === 'me' || CAM.mode === 'pilot') && d) {
       const obs = CAM.mode === 'me' ? me() : hasPilot(d) ? { lat: d.pilotLat, lon: d.pilotLon } : null;
@@ -2382,11 +2393,12 @@
   inner.addEventListener('click', e => {
     const act = e.target.closest('[data-act]');
     if (act) { e.stopPropagation(); doAct(act.dataset.act); return; }
-    const far = e.target.closest('[data-past]'), who = e.target.closest('[data-past-by]');
-    if (far || who) { pastPick(far ? { days: +far.dataset.past } : { by: who.dataset.pastBy }); haptic(); return; }
+    const far = e.target.closest('[data-past]'), who = e.target.closest('[data-past-by]'), tab = e.target.closest('[data-past-tab]');
+    if (far || who || tab) { pastPick(far ? { days: +far.dataset.past } : who ? { by: who.dataset.pastBy } : { tab: tab.dataset.pastTab }); haptic(); return; }
     const row = e.target.closest('.row[data-id]');
     if (!row) return;
     const k = row.dataset.kind;
+    if (k === 'past-drone') return pastDrone(row.dataset.id);
     if (k === 'flight') { const f = RPD.byId.get(row.dataset.id); if (f && f.cloud) playCloud(f); else if (f) startReplay(f, { kind: 'flights', sel: 'flights' }); }
     else if (k === 'day') { const x = (RPD.days || []).find(y => y.day === row.dataset.id); if (x) rpLoadDay(x); }
     else select(k, row.dataset.id, true);
@@ -2405,7 +2417,7 @@
       if (kind === 'ac') { const a = (S.st.aircraft || []).find(x => x.hex === id); if (a) flyTo(a.lat, a.lon, 12); }
     }
   }
-  function deselect() { if (S.rp) return stopReplay(); const back = S.kind === 'flights' && RPF.back; RPF.back = null; S.sel = null; S.kind = null; S.follow = false; S.view = ''; renderSheet(); if (S.mapReady) renderMap(); if (S.mode3d) setCam('free', true); if (back) back(); }
+  function deselect() { if (S.rp) return stopReplay(); if (S.kind === 'flights' && RPF.drone && RPF.up) return pastUp(); const back = S.kind === 'flights' && RPF.back; RPF.back = null; S.sel = null; S.kind = null; S.follow = false; S.view = ''; renderSheet(); if (S.mapReady) renderMap(); if (S.mode3d) setCam('free', true); if (back) back(); }
 
   function selDrone() { return S.kind === 'drone' && S.st ? S.st.drones.find(x => x.id === S.sel) : null; }
   function doAct(a) {
@@ -2416,6 +2428,9 @@
     if (a === 'pastmore') return pastCloud();
     if (a === 'mine' && window.RIDmine) return RIDmine.open();
     if (a === 'replay' && d) return replayDrone(d);
+    if (a === 'name') { const x = d ? d.serial : RPF.drone; if (x) RIDnames.ask(x); return; }
+    if (a === 'dronepast' && d) return droneFlights(d);
+    if (a === 'pastdays') return pastRead(true);
     if (a === 'rpplay' && S.rp) {
       const R = S.rp;
       if (!R.playing && R.t >= R.f.t1 - 0.05) R.t = R.f.t0;        // at the end: play it again
@@ -2428,7 +2443,7 @@
     }
     if (a === 'pilotmap' && d && hasPilot(d)) flyTo(d.pilotLat, d.pilotLon, 16);
     if (a === 'gmap' && d && hasPos(d)) {
-      if (A) A.openMap(d.lat, d.lon, shortModel(d));
+      if (A) A.openMap(d.lat, d.lon, shortName(d));
       else window.open(`https://www.google.com/maps/search/?api=1&query=${d.lat},${d.lon}`);
     }
     if (a === 'follow') { S.follow = !S.follow; S.view = ''; renderSheet(); followCam(); }
@@ -2506,9 +2521,9 @@
     el.classList.toggle('stale', !live);
     el.style.setProperty('--dc', dcol(d));
     setF(el, 'mph', live ? mph(d.speed) : '—');
-    setF(el, 'name', esc(modelOf(d)));
+    setF(el, 'name', esc(nameOf(d)));
     const pill = el.querySelector('[data-f="pill"]');
-    const pc = d.demo ? 'pill demo' : live ? 'pill live' : 'pill lost', pt = d.demo ? 'DEMO' : live ? 'LIVE' : 'LOST';
+    const [pk, pt] = pillOf(d), pc = 'pill ' + pk;
     if (pill.className !== pc) pill.className = pc;
     if (pill.textContent !== pt) pill.textContent = pt;
     // the number that matters in the truck: how far to the pilot (the drone if no pilot yet) and which way
@@ -2523,7 +2538,7 @@
     } else {
       setF(el, 'to', '—'); setF(el, 'tolbl', pil ? 'to pilot' : 'to drone'); arrow.classList.add('hidden');
     }
-    setF(el, 'mphlbl', live ? 'mph' : ago(S.t - d.lastSeen));
+    setF(el, 'mphlbl', live ? 'mph' : ago(S.t - since(d)));
     setF(el, 'h', ft(d.height));
   }
   function makeAcRow() {
@@ -2566,14 +2581,14 @@
       arrow.classList.remove('hidden');
     } else { setH(el, 'to', '—'); setH(el, 'dir', ''); arrow.classList.add('hidden'); }
     setH(el, 'tolbl', pil ? 'to pilot' : 'to drone');
-    setH(el, 'name', esc(modelOf(d)));
+    setH(el, 'name', esc(nameOf(d)));
     const pill = el.querySelector('[data-h="pill"]');
-    const pc = d.demo ? 'pill demo' : live ? 'pill live' : 'pill lost', pt = d.demo ? 'DEMO' : live ? 'LIVE' : 'LOST';
+    const [pk, pt] = pillOf(d), pc = 'pill ' + pk;
     if (pill.className !== pc) pill.className = pc;
     if (pill.textContent !== pt) pill.textContent = pt;
     setH(el, 'h', ft(d.height));
     setH(el, 'mph', live ? mph(d.speed) : '—');
-    setH(el, 'mphl', live ? 'mph' : esc(ago(S.t - d.lastSeen)));
+    setH(el, 'mphl', live ? 'mph' : esc(ago(S.t - since(d))));
     setH(el, 'p2d', pil && hasPos(d) ? distHtml(dist(d.pilotLat, d.pilotLon, d.lat, d.lon)) : '—');
   }
   // the closed sheet shows "Past flights" and the whole top card
@@ -2588,8 +2603,8 @@
   }
   function renderList() {
     const st = S.st, p = me();
-    const drones = st.drones.filter(d => S.t - d.lastSeen <= SHOW_S || !hasPos(d) && S.t - d.lastSeen < 120);
-    drones.sort((a, b) => (isLive(b) - isLive(a)) || (b.lastSeen - a.lastSeen));
+    const drones = st.drones.filter(d => hasPos(d) ? !gone(d) : S.t - d.lastSeen < 120);
+    drones.sort((a, b) => (isLive(b) - isLive(a)) || (since(b) - since(a)));
     const nLive = drones.filter(isLive).length;
     setF(inner, 'count', drones.length ? `${nLive} live${drones.length > nLive ? ` · ${drones.length - nLive} earlier` : ''}` : '');
     const nOff = window.RIDlive ? RIDlive.list().length : 0, offNote = inner.querySelector('[data-f="offnote"]');   // manage-11
@@ -2632,13 +2647,20 @@
   }
 
   // ---------- drone detail
+  /** Under a drone's header: its model once it has a name, and the button to name it. Only a drone that sent its serial number can
+   *  be known again; a viewer sees names but doesn't give them. */
+  function nameRow(d) {
+    if (!d.serial || d.demo || d.day === 'demo' || S.rp && S.rp.f.day === 'demo') return '';
+    const n = named(d), may = RIDnames.may();
+    return !n && !may ? '' : `<div class="name-row">${n ? `<span class="nr-model">${esc(modelOf(d))}</span>` : ''}${may ? `<button data-act="name">${ICON.pen}${n ? 'Rename' : 'Name this drone'}</button>` : ''}</div>`;
+  }
   function detailHtml() {
     return `
     <div class="det-head"><button class="back" data-act="back" aria-label="Back">${ICON.back}</button>
       <div class="det-title">${S.rp ? `<div class="t1">${rpWhen(S.rp.f)}</div><div class="rp-date">${esc(rpDate(S.rp.f))}</div><div class="t2"><span data-f="pill"></span><span class="rp-who" data-f="model"></span></div>`
         : '<div class="t1" data-f="model"></div><div class="t2"><span data-f="pill"></span><span class="mono" data-f="serial"></span></div>'}</div>
       <div data-f="sig"></div></div>
-    ${S.rp ? rpBarHtml() : ''}
+    ${S.rp ? rpBarHtml() : '<div data-f="namerow"></div>'}
     <div class="hero">
       <div class="card hero-main"><div class="lbl">Height above takeoff</div><div class="val"><span data-f="h"></span><small>ft</small></div><div class="sub" data-f="climb"></div></div>
       <div class="card spark"><div class="lbl" data-f="sparklbl">Height, last 10 min</div><div data-f="spark"></div></div>
@@ -2659,11 +2681,13 @@
     <div class="card pilot-card"><div class="pc-top"><div class="pc-icon">${ICON.person}</div>
       <div class="pc-main"><div class="lbl">Pilot</div><div class="v" data-f="pilot"></div><div class="sub" data-f="pilotsub"></div></div></div>
       <div class="btn-row"><button class="btn primary" data-act="drive" data-f="drivebtn">${ICON.nav}Drive to pilot</button><button class="btn" style="flex:.55" data-act="pilotmap">${ICON.pin}Show</button></div></div>
+    ${S.rp ? '<div data-f="namerow"></div>' : ''}
     <div class="actions">
       ${skyOk() && !S.rp ? `<button class="btn" data-act="sky" style="grid-column:span 2">${ICON.sky}Find in sky</button>` : ''}
       <button class="btn" data-act="follow" data-f="followbtn">${ICON.follow}Follow</button>
       <button class="btn" data-act="view3d">${ICON.cube}3D view</button>
-      ${S.rp ? '' : `<button class="btn" data-act="replay" style="grid-column:span 2">${ICON.hist}Replay this flight</button>`}
+      ${S.rp ? '' : `<button class="btn" data-act="replay" style="grid-column:span 2">${ICON.play}Replay this flight</button>`}
+      <button class="btn hidden" data-act="dronepast" data-f="pastbtn" style="grid-column:span 2">${ICON.hist}Past flights of this drone</button>
       <button class="btn" data-act="gmap" style="grid-column:span 2">${ICON.pin}Open drone in ${MAPS}</button>
     </div>
     <div class="meta" data-f="meta"></div>`;
@@ -2682,10 +2706,11 @@
   function renderDetail(d) {
     const live = isLive(d), p = me();
     inner.style.setProperty('--dc', dcol(d));
-    setF(inner, 'model', esc(modelOf(d)));
-    setF(inner, 'pill', d.replay ? `<span class="pill replay">REPLAY</span>${live ? '' : ' <span class="pill lost">NO SIGNAL</span>'}` : d.demo ? '<span class="pill demo">DEMO</span>' : live ? '<span class="pill live">LIVE</span>' : `<span class="pill lost">LOST · ${ago(S.t - d.lastSeen)}</span>`);
+    setF(inner, 'model', esc(nameOf(d)));
+    setF(inner, 'namerow', nameRow(d));
+    setF(inner, 'pill', d.replay ? `<span class="pill replay">REPLAY</span>${live ? '' : ' <span class="pill lost">NO SIGNAL</span>'}` : `<span class="pill ${pillOf(d)[0]}">${pillOf(d)[1]}${live || d.demo ? '' : ' · ' + ago(S.t - since(d))}</span>`);
     if (!d.replay) setF(inner, 'serial', esc(d.serial || d.id));
-    setF(inner, 'sig', sigBars(live ? d.rssi : null));
+    setF(inner, 'sig', sigBars(heard(d) ? d.rssi : null));
     setF(inner, 'h', ft(d.height));
     const vs = d.vspeed;
     const climb = setF(inner, 'climb', vs == null ? 'Climb rate unknown' : Math.abs(vs) < 0.3 ? 'Holding height' : `${vs > 0 ? '▲' : '▼'} ${Math.abs(Math.round(vs * FT * 60)).toLocaleString('en-US')} ft/min`);
@@ -2730,6 +2755,8 @@
       setF(inner, 'pilotsub', 'This drone is not sending its pilot position');
       drive.disabled = true;
     }
+    const past = droneKey(d), here = S.rp && S.rp.from.kind === 'flights' && RPF.drone === past;   // from this drone's own list: Back goes there
+    inner.querySelector('[data-f="pastbtn"]').classList.toggle('hidden', !past || here || d.demo || !!S.rp && S.rp.f.day === 'demo');
     const fb = inner.querySelector('[data-f="followbtn"]');
     fb.classList.toggle('on', S.follow);
     const bits = d.replay && S.rp ? [...(d.serial ? [`<b>Serial</b> <span class="mono">${esc(d.serial)}</span>`] : []), `<b>${d.count.toLocaleString('en-US')}</b> of ${S.rp.f.pts.length.toLocaleString('en-US')} messages`]
@@ -3312,13 +3339,15 @@
     const old = new Map((RPD.days || []).map(x => [x.day, x]));   // keep days already read that have not grown since
     RPD.days = days.map(x => { const o = old.get(x.day); return o && o.flights && o.size === x.size ? o : x; });
   }
-  async function rpLoadDay(x) {
-    if (x.flights || x.loading) return x.flights || [];
+  async function rpLoadDay(x, drone) {   // drone: read the day only if that drone is in it
+    if (x.flights || x.loading || drone && x.without && x.without.has(drone)) return x.flights || [];
     x.loading = true; rpList();
     try {
       const r = await fetch(x.src, { cache: 'no-store' });
       if (!r.ok) throw new Error('HTTP ' + r.status);
-      x.flights = parseFlights(await r.text()).sort((a, b) => b.t0 - a.t0);
+      const text = await r.text();
+      if (drone && !text.includes(drone)) { (x.without = x.without || new Set()).add(drone); x.loading = false; rpList(); return []; }
+      x.flights = parseFlights(text).sort((a, b) => b.t0 - a.t0);
       for (const f of x.flights) { f.day = x.day; RPD.byId.set(f.id, f); }
     } catch (e) { x.flights = []; x.err = true; log('REPLAY', 'could not read ' + x.day + ': ' + e.message); }
     x.loading = false; pastDirty();
@@ -3326,13 +3355,18 @@
   }
   // Which flights show: how far back, and which drone detector heard them (replay-14, replay-15). Signed in, the list also has
   // the flights the account's drone detectors sent to the cloud (detectors.js, window.RIDmine).
-  const PAST_DAYS = [[7, '7 days'], [30, '30 days'], [90, '90 days'], [0, 'All']], CLOUD_PAGES = 5;
-  const RPF = { days: 7, by: '', back: null };
+  const PAST_DAYS = [[7, '7 days'], [30, '30 days'], [90, '90 days'], [0, 'All']], CLOUD_PAGES = 5, MAC_ID = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i;
+  // Then either every flight, or the drones that flew them ("Drones"); a tap on one lists its own flights (replay-17, replay-18), all
+  // of them to begin with: dronedays is that list's own choice. up: a tap on "Drones" opened it, so Back goes there.
+  const RPF = { days: 7, by: '', back: null, tab: 'flights', drone: '', droneDays: 0, up: null };
   if (PAST_DAYS.some(([n]) => n === store.get('pastDays'))) RPF.days = store.get('pastDays');
   const dayOf = t => { const d = new Date(t * 1000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
   const daysBack = n => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - n); return d.getTime() / 1000; };   // midnight, n days ago
-  const pastFrom = () => RPF.days ? daysBack(RPF.days) : 0;
-  const inPast = day => day === 'demo' ? !RPF.by : !RPF.days || day >= dayOf(pastFrom());
+  const pastDays = () => RPF.drone ? RPF.droneDays : RPF.days;
+  const pastFrom = () => pastDays() ? daysBack(pastDays()) : 0;
+  const inPast = day => day === 'demo' ? !RPF.by && !RPF.drone && RPF.tab === 'flights' : !pastDays() || day >= dayOf(pastFrom());
+  const droneKey = f => f.serial || f.droneId || (f.demo ? '' : f.id) || '';   // which drone: a flight's or a live one's
+  const pastKey = () => RPF.by + '|' + RPF.drone;
   const cloudOn = () => !!window.RIDmine && RIDmine.ready();
   const mineList = () => cloudOn() ? RIDmine.list() : [];
 
@@ -3361,9 +3395,10 @@
    *  longest version of it, the phone's own if that is within 2 min as long. */
   function pastItems() {
     if (RPD.items && RPD.items.rev === RPD.rev) return RPD.items.list;
-    const from = pastFrom(), by = RPF.by, all = [];
-    for (const x of RPD.days || []) if (x.day !== 'demo' && inPast(x.day)) for (const f of x.flights || []) if (!by || f.by.includes(by)) all.push(f);
-    for (const f of (RPD.cloud.get(by) || { flights: [] }).flights) if (f.t1 >= from) all.push(f);
+    const from = pastFrom(), by = RPF.by, drone = RPF.drone, all = [], got = new Set();
+    for (const x of RPD.days || []) if (x.day !== 'demo' && inPast(x.day)) for (const f of x.flights || []) if ((!by || f.by.includes(by)) && (!drone || droneKey(f) === drone)) all.push(f);
+    for (const k of drone ? [pastKey(), by + '|'] : [pastKey()])   // one drone's flights: also the ones the whole list already has
+      for (const f of (RPD.cloud.get(k) || { flights: [] }).flights) if (f.t1 >= from && (!drone || droneKey(f) === drone) && !got.has(f.id)) { got.add(f.id); all.push(f); }
     const len = f => f.s1 - f.s0 + (f.cloud ? 0 : 120), mac = f => (f.mac || '').toUpperCase();
     const same = (a, b) => (a.droneId && a.droneId === b.droneId) || (mac(a) && mac(a) === mac(b));
     const list = [];
@@ -3376,10 +3411,33 @@
     return list;
   }
 
-  async function openFlights({ by = '', back = null } = {}) {
+  /** The drones that flew the listed flights, the last one heard first. */
+  function pastDrones() {
+    const m = new Map();
+    for (const f of pastItems()) {
+      const k = droneKey(f), x = m.get(k);
+      if (!x) m.set(k, { k, f, n: 1 }); else { x.n++; if (f.t1 > x.f.t1) x.f = f; }
+    }
+    return [...m.values()].sort((a, b) => b.f.t1 - a.f.t1);
+  }
+  /** One drone's own flights, from "Drones"; Back returns to the same place in it. */
+  function pastDrone(k) {
+    Object.assign(RPF, { drone: k, droneDays: 0, up: { y: inner.scrollTop } });
+    pastShow(0); pastCloud(); pastRead();
+  }
+  function pastUp() { const y = RPF.up.y; Object.assign(RPF, { drone: '', up: null }); pastShow(y); }
+  function pastShow(y) { RPD.rev++; S.view = ''; renderSheet(); inner.scrollTop = y; }
+  /** "Past flights of this drone" on a drone's page. */
+  function droneFlights(d) {
+    const k = droneKey(d), fr = S.rp && S.rp.from;
+    if (fr && fr.kind === 'flights') { stopReplay(); return pastDrone(k); }
+    openFlights({ drone: k, back: () => { if (S.st.drones.some(x => x.id === (fr ? fr.sel : d.id))) select('drone', fr ? fr.sel : d.id); } });
+  }
+
+  async function openFlights({ by = '', back = null, drone = '' } = {}) {
     if (S.rp) stopReplay(true);
     S.kind = 'flights'; S.sel = 'flights'; S.view = '';
-    Object.assign(RPF, { by, back }); RPD.cloud = new Map();
+    Object.assign(RPF, { by, back, drone, droneDays: 0, up: null, tab: 'flights' }); RPD.cloud = new Map(); RPD.rev++;
     if (curY() > stops().half + 1) setSheet('half');   // closed or less than half open: open to half
     inner.scrollTop = 0;
     renderSheet();
@@ -3389,27 +3447,35 @@
     pastDirty();
     await pastRead();
   }
-  async function pastRead() {   // the last 7 days, and the newest two there are, right away; older days on a tap
-    const near = dayOf(daysBack(7));
+  /** The last 7 days, and the newest two there are, right away; older days on a tap. For one drone every day, but only the ones it is in. */
+  async function pastRead(all) {
+    const near = dayOf(daysBack(7)), drone = RPF.drone;
+    if (all || drone) {
+      for (const x of (RPD.days || []).filter(y => y.day !== 'demo' && inPast(y.day))) {
+        if (S.kind !== 'flights' && !S.rp || RPF.drone !== drone) return;   // left the list meanwhile
+        await rpLoadDay(x, drone);
+      }
+      return;
+    }
     const days = (RPD.days || []).filter(x => inPast(x.day) && x.day !== 'demo');
     for (const x of days.filter((y, i) => i < 2 || y.day >= near).concat((RPD.days || []).filter(y => y.day === 'demo'))) await rpLoadDay(x);
   }
   function pastPick(to) {
-    Object.assign(RPF, to);
-    if (to.days != null) store.set('pastDays', to.days);
+    if (RPF.drone && to.days != null) RPF.droneDays = to.days;
+    else { Object.assign(RPF, to); if (to.days != null) store.set('pastDays', to.days); }
     pastDirty(); pastCloud(); pastRead();
   }
   /** What the account's drone detectors sent to the cloud, newest first, back to where the list starts. */
   async function pastCloud() {
-    const by = RPF.by;
+    const by = RPF.by, drone = RPF.drone, key = pastKey();
     if (!cloudOn() || by && mineList().length && !mineList().some(d => d.serial === by)) return;   // e.g. the USB receiver: it sends nothing to the cloud
-    const c = RPD.cloud.get(by) || { flights: [], lost: [], next: 0, busy: false, err: '' };
+    const c = RPD.cloud.get(key) || { flights: [], lost: [], next: 0, busy: false, err: '' };
     if (c.busy) return;
-    RPD.cloud.set(by, c); c.busy = true; c.err = ''; pastDirty();
+    RPD.cloud.set(key, c); c.busy = true; c.err = ''; pastDirty();
     try {
       for (let n = 0; n < CLOUD_PAGES && c.next !== null && (!c.next || c.next / 1000 >= pastFrom()); n++) {
-        const p = await RIDmine.flights(by, c.next);
-        if (RPD.cloud.get(by) !== c) return;   // signed out, or opened again
+        const p = await RIDmine.flights(by, MAC_ID.test(drone) ? 'mac:' + drone : drone, c.next);
+        if (RPD.cloud.get(key) !== c) return;   // signed out, or opened again
         for (const f of p.flights) {
           const x = { cloud: true, id: 'cloud:' + f.flightId, flightId: f.flightId, droneId: f.droneId || f.mac, serial: f.droneId || undefined, mac: f.mac, by: [f.by.serial], name: f.by.name,
             t0: f.from / 1000, t1: f.to / 1000, s0: f.from / 1000, s1: f.to / 1000, maxH: f.maxHeight, closest: f.closestM, records: f.records };
@@ -3434,7 +3500,7 @@
   function flightsHtml() {
     return `
     <div class="det-head"><button class="back" data-act="back" aria-label="Back">${ICON.back}</button>
-      <div class="det-title"><div class="t1">Past flights</div><div class="t2">Tap a flight to replay it</div></div></div>
+      <div class="det-title"><div class="t1" data-f="ftitle"></div><div class="t2" data-f="fsub"></div></div></div>
     <div data-f="ffil"></div>
     <div data-f="flist"></div>
     <div class="meta" style="margin-top:14px">${A ? 'Every drone the receiver hears is saved on this phone, so its flight can be replayed after it ends. ' +
@@ -3448,15 +3514,32 @@
     return `<div class="row rp-row" data-kind="flight" data-id="${esc(f.id)}" style="--dc:${PAL[c == null ? 0 : c]}">
       <div class="r-icon">${iconSvg(famOf(f))}</div>
       <div class="r-main"><div class="r-title"><span>${rpWhen(f)}</span><span class="rp-len">${rpMin(f.t1 - f.t0)}</span></div>
-        <div class="rp-sub">${esc(modelOf(f))}</div>
+        ${RPF.drone ? '' : `<div class="rp-sub">${esc(named(f) ? named(f) + ' · ' + shortModel(f) : modelOf(f))}</div>`}
         <div class="rp-sub2">${RPD.opening === f.id ? 'Opening…' : facts}</div>
         ${heard.length ? `<div class="rp-sub2">Heard by ${esc(andList(heard))}</div>` : ''}</div>
       <span class="rp-go">${ICON.play}</span></div>`;
   }
+  function heardAt(t) { const day = dayOf(t), l = dayLabel(day).split(' · ')[0]; return `${l === 'Today' || l === 'Yesterday' ? l.toLowerCase() : l}, ${clock(t)}`; }
+  function pastDroneRow(x) {
+    const c = CMAP[x.f.droneId];
+    return `<div class="row rp-row rp-drone" data-kind="past-drone" data-id="${esc(x.k)}" style="--dc:${PAL[c == null ? 0 : c]}">
+      <div class="r-icon">${iconSvg(famOf(x.f))}</div>
+      <div class="r-main"><div class="r-title"><span>${esc(nameOf(x.f))}</span><span class="rp-len">${x.n} flight${x.n === 1 ? '' : 's'}</span></div>
+        ${named(x.f) ? `<div class="rp-sub">${esc(modelOf(x.f))}</div>` : ''}
+        <div class="rp-sub2">Last heard ${heardAt(x.f.t1)}</div></div>
+      <span class="rp-go">›</span></div>`;
+  }
+  function pastHead(put) {
+    const at = f => inner.querySelector(`[data-f="${f}"]`), k = RPF.drone, d = k && { serial: MAC_ID.test(k) ? undefined : k, model: (pastItems().find(f => f.model) || {}).model };
+    put(at('ftitle'), k ? esc(nameOf(d)) : 'Past flights');
+    put(at('fsub'), k ? `<span class="mono">${esc(k)}</span>` : RPF.tab === 'drones' ? 'Tap a drone to see its flights' : 'Tap a flight to replay it');
+  }
   function pastFilters() {
     if (!A && !cloudOn()) return '';   // the web page: only the demo flights
-    const who = pastSources();
-    return `<div class="seg past-days" role="radiogroup" aria-label="How far back">${PAST_DAYS.map(([n, w]) => `<button data-past="${n}" role="radio" aria-checked="${n === RPF.days}"${n === RPF.days ? ' class="on"' : ''}>${w}</button>`).join('')}</div>` +
+    const who = pastSources(), days = pastDays();
+    return (RPF.drone ? nameRow({ serial: MAC_ID.test(RPF.drone) ? '' : RPF.drone, model: (pastItems().find(f => f.model) || {}).model })
+      : `<div class="seg past-tab" role="radiogroup" aria-label="What to list">${[['flights', 'Flights'], ['drones', 'Drones']].map(([k, w]) => `<button data-past-tab="${k}" role="radio" aria-checked="${k === RPF.tab}"${k === RPF.tab ? ' class="on"' : ''}>${w}</button>`).join('')}</div>`) +
+      `<div class="seg past-days" role="radiogroup" aria-label="How far back">${PAST_DAYS.map(([n, w]) => `<button data-past="${n}" role="radio" aria-checked="${n === days}"${n === days ? ' class="on"' : ''}>${w}</button>`).join('')}</div>` +
       (who.length < 2 && !RPF.by ? '' : who.length > 6   // one pick list instead of a wall of buttons
         ? `<select class="past-who" data-past-who aria-label="Heard by">${[['', 'All drone detectors']].concat(who).map(([k, w]) => `<option value="${esc(k)}"${k === RPF.by ? ' selected' : ''}>${esc(w)}</option>`).join('')}</select>`
         : `<div class="past-by" role="radiogroup" aria-label="Heard by">${[['', 'All']].concat(who).map(([k, w]) => `<button data-past-by="${esc(k)}" role="radio" aria-checked="${k === RPF.by}"${k === RPF.by ? ' class="on"' : ''}>${esc(w)}</button>`).join('')}</div>`);
@@ -3465,13 +3548,16 @@
     if (S.view !== 'flights') return;
     const box = inner.querySelector('[data-f="flist"]'), fil = inner.querySelector('[data-f="ffil"]'); if (!box) return;
     const put = (el, h) => { if (el.drawn !== h) { el.innerHTML = h; el.drawn = h; } };
-    put(fil, pastFilters());
-    const c = RPD.cloud.get(RPF.by), from = pastFrom(), rows = new Map(), add = (day, t, html) => { if (!rows.has(day)) rows.set(day, []); rows.get(day).push([t, html]); };
+    pastHead(put); put(fil, pastFilters());
+    const drones = RPF.tab === 'drones' && !RPF.drone;
+    const c = RPD.cloud.get(pastKey()), from = pastFrom(), rows = new Map(), add = (day, t, html) => { if (!rows.has(day)) rows.set(day, []); rows.get(day).push([t, html]); };
     let h = [RPD.err, c && c.err].filter(Boolean).map(x => `<div class="rp-note">${esc(x)}</div>`).join('');
     if (!RPD.days) return put(box, h + '<div class="rp-note">Looking for saved flights…</div>');
-    for (const f of pastItems()) add(f.day, f.t0, rpRow(f));
-    for (const l of (c || { lost: [] }).lost) if (l.at / 1000 >= from) add(dayOf(l.at / 1000), l.at / 1000, `<div class="rp-note">Some flights heard by ${esc(l.by.name)} were lost here: its storage was full.</div>`);
-    for (const x of RPD.days) {
+    if (drones) h += pastDrones().map(pastDroneRow).join('');
+    else for (const f of pastItems()) add(f.day, f.t0, rpRow(f));
+    if (!drones && !RPF.drone) for (const l of (c || { lost: [] }).lost) if (l.at / 1000 >= from) add(dayOf(l.at / 1000), l.at / 1000, `<div class="rp-note">Some flights heard by ${esc(l.by.name)} were lost here: its storage was full.</div>`);
+    const unread = RPD.days.filter(x => inPast(x.day) && x.day !== 'demo' && (!x.flights || x.loading)), reading = unread.some(x => x.loading);
+    if (!drones && !RPF.drone) for (const x of RPD.days) {
       if (!inPast(x.day)) continue;
       if (x.day === 'demo') for (const f of x.flights || []) add('demo', f.t0, rpRow(f));
       const note = t => add(x.day, -1, t);   // after that day's flights
@@ -3483,14 +3569,16 @@
     }
     const order = [...rows.keys()].sort((a, b) => a === 'demo' ? 1 : b === 'demo' ? -1 : a < b ? 1 : -1);
     for (const day of order) h += `<div class="sh-section rp-dayhead">${esc(dayLabel(day))}</div>` + rows.get(day).sort((a, b) => b[0] - a[0]).map(r => r[1]).join('');
-    const busy = c && c.busy;
-    if (busy) h += '<div class="rp-note">Looking for flights in your account…</div>';
-    else if (!order.some(d => d !== 'demo') && (A || cloudOn())) {
-      const none = !RPD.days.some(x => x.day !== 'demo') && !(c && c.flights.length) && !RPF.by && (!RPF.days || !(c && c.next));
+    const busy = c && c.busy, some = drones ? h.includes('rp-drone') : order.some(d => d !== 'demo');
+    if ((drones || RPF.drone) && reading) h += '<div class="rp-note">Reading saved signals…</div>';
+    else if (drones && unread.length) h += `<div class="set-buttons"><button class="btn" data-act="pastdays">Look in ${unread.length} more day${unread.length === 1 ? '' : 's'} on this phone</button></div>`;
+    if (busy) h += `<div class="rp-note">Looking for ${drones ? 'drones' : 'flights'} in your account…</div>`;
+    else if (!some && !(drones || RPF.drone ? reading : false) && (A || cloudOn())) {
+      const none = !RPD.days.some(x => x.day !== 'demo') && !(c && c.flights.length) && !RPF.by && !RPF.drone && (!pastDays() || !(c && c.next));
       h += `<div class="rp-note">${none ? 'No saved flights yet. Flights show up here once the receiver has heard a drone.'
-        : `No flights${RPF.by ? ` heard by ${esc(heardName(RPF.by))}` : ''}${RPF.days ? ` in the last ${RPF.days} days. Pick a longer time above to look further back.` : ' yet.'}`}</div>`;
+        : `No ${drones ? 'drones' : 'flights'}${RPF.drone ? ' of this drone' : ''}${RPF.by ? ` heard by ${esc(heardName(RPF.by))}` : ''}${pastDays() ? ` in the last ${pastDays()} days. Pick a longer time above to look further back.` : ' yet.'}`}</div>`;
     }
-    if (!busy && c && (c.err || c.next && c.next / 1000 >= from)) h += `<div class="set-buttons"><button class="btn" data-act="pastmore">${c.err ? 'Try again' : 'Show older flights'}</button></div>`;
+    if (!busy && c && (c.err || c.next && c.next / 1000 >= from)) h += `<div class="set-buttons"><button class="btn" data-act="pastmore">${c.err ? 'Try again' : drones ? 'Look further back' : 'Show older flights'}</button></div>`;
     put(box, h);
   }
 
@@ -3651,6 +3739,7 @@
   inner.addEventListener('touchend', endScrub, true);
   // detectors.js opens the list for one drone detector; cloud.js empties it on signing out
   window.RIDpast = { open: openFlights, forget() { RPD.cloud = new Map(); RPF.by = ''; RPF.back = null; pastDirty(); } };
+  RIDnames.onChange(() => { if (!S.st) return; renderSheet(); if (S.mapReady) renderMap(); });
   // detectors.js makes flights from the cloud with these; parse, stop and state are for debugging over USB
   window.RIDrp = { parse: parseFlights, start: (f, from) => startReplay(f, from), stop: () => stopReplay(), state: () => S.rp, flight: mkFlight, model: modelOf, icon: d => iconSvg(famOf(d)) };
 

@@ -70,7 +70,7 @@
   }
   /** Nothing of an account stays behind: signed out, or no longer in it. */
   function clear() {
-    RIDmine.forget(); people.forget(); if (window.RIDpast) RIDpast.forget();
+    RIDmine.forget(); people.forget(); RIDnames.forget(); if (window.RIDpast) RIDpast.forget();
     for (const s of RIDlive.list()) RIDlive.set(s, true);   // there is no list any more to switch one back on in
     me = null; plan = null; drones = new Map(); since = 0; seq++; plans.changed();
   }
@@ -201,6 +201,7 @@
     if (me && me.account !== now.account) clear();   // they joined another account, or were taken out of this one
     me = now; plan = now.plan ? 'yes' : 'no'; due = false;
     if (acct.role !== now.role) { acct.role = now.role; store.set(acct); }
+    RIDnames.sync({ ask, tell }, me, canChange());
     people.changed(); plans.changed(); RIDmine.changed(); render();
   }
   const canChange = () => !acct || acct.role !== 'viewer';

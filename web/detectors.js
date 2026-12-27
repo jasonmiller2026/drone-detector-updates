@@ -654,7 +654,7 @@ window.RIDmine = (function () {
     closeWifi, reach,
     /** For "Past flights" (app.js): the account's drone detectors, and the flights they sent to the cloud. */
     ready: () => signedIn() && hasPlan(), list: () => ui.all || [], load: loadList,
-    flights: (serial, before) => cloud.ask('drones.history', { limit: 100, ...(serial ? { serial } : {}), ...(before ? { before } : {}) }),
+    flights: (serial, drone, before) => cloud.ask('drones.history', { limit: 100, ...(serial ? { serial } : {}), ...(drone ? { drone } : {}), ...(before ? { before } : {}) }),
     track,
     /** Signed out: nothing of the account stays on the screen or in memory. */
     forget() {
