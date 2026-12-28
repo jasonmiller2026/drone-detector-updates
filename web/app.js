@@ -622,37 +622,8 @@
     const P = chaikin(simplify(clean.map(p => [(p[2] - lon0) * kx, (p[1] - lat0) * M_LAT, p[3] == null ? 0 : p[3]]), tol), iters);
     return { lat0, lon0, kx, P, coords: P.map(p => [lon0 + p[0] / kx, lat0 + p[1] / M_LAT]) };
   }
-  /** Direction of travel over the last ~12 m of the smoothed path (deg), or null when hovering. */
-  function courseOf(d) {
-    const r = smoothPath(d);
-    if (!r || r.P.length < 2 || !isLive(d) || (d.speed != null && d.speed < MOVE_MS)) return null;
-    const P = r.P, end = P[P.length - 1];
-    let k = P.length - 2, acc = 0;
-    for (; k > 0; k--) { acc += Math.hypot(P[k + 1][0] - P[k][0], P[k + 1][1] - P[k][1]); if (acc > 12) break; }
-    const dx = end[0] - P[k][0], dy = end[1] - P[k][1];
-    if (Math.hypot(dx, dy) < 4) return null;
-    return (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360;
-  }
-  /** Nose direction for the icon and the 3D model: the way the drone is really travelling, held while it hovers or creeps, so
-   *  the red front lights always lead and the drone never spins on its own (Jason 2026-11-18: "The red light should always be in
-   *  the front ... If it's going west, the two red lights should always be facing west. If it then turns east, the two red lights
-   *  should face east. The drone should never be spinning"). Remote ID's own direction is used while moving (on the 2026-11-18
-   *  M30T flight it matched the flown path within a few degrees, with no lag); the smoothed path only for drones that send none.
-   *  Below ~4.5 mph DJI's direction wanders with GPS drift (73, 202, 221 deg within seconds), so slow readings never turn it.
-   *  Replaces the 2026-11-11 "nose at the centre of an orbit" rule: its circle finder took a straight 35 mph run for an orbit
-   *  and swung the nose 100-160 deg back and forth. */
-  const HOLD_HD = new Map(), MOVE_MS = 2.0;
-  function iconHeading(d) {
-    const key = (d.replay ? 'rp:' : '') + d.id, spd = d.speed;
-    let v = null;
-    if (isLive(d) && (spd == null || spd >= MOVE_MS)) v = spd != null && d.heading != null ? d.heading : courseOf(d);
-    if (v != null) { HOLD_HD.set(key, v); return v; }
-    const h = HOLD_HD.get(key);
-    if (h != null) return h;
-    const f = hdgOf(d);                 // never seen it move yet: take the first direction it sent and keep it
-    if (f != null) HOLD_HD.set(key, f);
-    return f;
-  }
+  /** Nose direction for the icon, the 3D model and the camera behind it: the red front lights always lead (facing.js). */
+  const iconHeading = d => RIDfacing.of(d, isLive(d));
 
   // ---------- 3D flight path drawn on the GPU: a thin, smooth line at the drone's real height,
   // constant width in screen pixels, darker in the middle with a lighter edge, fading with age.
@@ -1633,8 +1604,8 @@
     el.classList.remove('hidden');
     const c = d.current, from = c.wind_direction_10m, spd = Math.round(c.wind_speed_10m), gust = Math.round(c.wind_gusts_10m);
     const b = S.mapReady ? map.getBearing() : 0;
-    $('#wind-rose').style.transform = `rotate(${-b}deg)`;
-    $('#wind-arrow').style.transform = `rotate(${(from + 180) % 360}deg)`;   // arrow points the way the wind is blowing
+    RIDfacing.turn($('#wind-rose'), -b);
+    RIDfacing.turn($('#wind-arrow'), from + 180);   // arrow points the way the wind is blowing
     $('#wind-spd').textContent = spd;
     $('#wind-sub').textContent = spd < 1 ? 'Calm' : `from ${compass(from)} ${Math.round(from)}°`;   // gusts and the next 12 hours live in the opened view
     const h = d.hourly || {}, s120 = h.wind_speed_120m && h.wind_speed_120m[0], d120 = h.wind_direction_120m && h.wind_direction_120m[0];
@@ -1715,14 +1686,13 @@
   // ------------------------------------------------------------------ markers
   // In 3D the drone is the same detailed icon as in 2D, laid back with the map's tilt so it reads as a drone seen from the side
   // and above (Jason 2026-11-11: in 3D "the drones just look super generic and don't look as good as they do when you're in 2-D")
-  function droneXf(hd, b) {
-    const r = `rotate(${Math.round(((hd || 0) - b) * 10) / 10}deg)`;
-    return S.mode3d ? `perspective(380px) rotateX(${Math.round(Math.min(72, map.getPitch()))}deg) ${r}` : r;
+  function turnDrone(m, b) {
+    if (m.hd != null || S.mode3d) RIDfacing.turn(m.img, (m.hd || 0) - b, S.mode3d ? `perspective(380px) rotateX(${Math.round(Math.min(72, map.getPitch()))}deg) ` : '');
   }
   function rotateMarkers() {
     const b = map.getBearing();
-    for (const m of mk.drone.values()) if (m.hd != null || S.mode3d) m.img.style.transform = droneXf(m.hd, b);
-    for (const m of mk.ac.values()) if (m.hd != null) m.img.style.transform = `rotate(${m.hd - b}deg)`;
+    for (const m of mk.drone.values()) turnDrone(m, b);
+    for (const m of mk.ac.values()) if (m.hd != null) RIDfacing.turn(m.img, m.hd - b);
   }
 
   function droneMarker(d) {
@@ -1794,7 +1764,7 @@
       }
       mk.me.marker.setLngLat([p.lon, p.lat]);
       mk.me.cone.style.display = p.heading == null ? 'none' : '';
-      if (p.heading != null) mk.me.cone.style.transform = `rotate(${p.heading}deg)`;
+      if (p.heading != null) RIDfacing.turn(mk.me.cone, p.heading);
       map.getSource('meacc').setData(fc(p.acc && p.acc > 12 ? [poly(ring(p.lat, p.lon, p.acc, 40), {})] : []));
     }
     // drones, pilots, trails, links
@@ -1813,7 +1783,7 @@
       m.el.style.zIndex = sel ? 6 : live ? 4 : 2;   // over pilots and aircraft (1), which are over drone detectors (0)
       setIcon(m.img, d, m.el);
       m.hd = iconHeading(d);
-      if (m.hd != null || S.mode3d) m.img.style.transform = droneXf(m.hd, b);
+      turnDrone(m, b);
       const tag = `<b>${esc(shortName(d))}</b> · ${ft(d.height)} ft`;
       if (m.tag.innerHTML !== tag) m.tag.innerHTML = tag;
       m.el.style.setProperty('--dc', dcol(d));
@@ -1847,7 +1817,7 @@
         const src = heli ? 'img/heli.png' : 'img/plane.png';
         if (m.src !== src) { m.img.src = src; m.src = src; }
         m.hd = a.track;
-        if (a.track != null) m.img.style.transform = `rotate(${a.track - b}deg)`;
+        if (a.track != null) RIDfacing.turn(m.img, a.track - b);
         const tag = `${esc(a.flight || a.reg || a.hex.toUpperCase())} · ${a.altFt != null ? Math.round(a.altFt).toLocaleString('en-US') + ' ft' : '—'}`;
         if (m.tag.innerHTML !== tag) m.tag.innerHTML = tag;
         if (a.trail && a.trail.length > 1) airTrails.push({ type: 'Feature', properties: { color: heli ? '#fbbf24' : '#7dd3fc' }, geometry: { type: 'LineString', coordinates: a.trail } });
@@ -2018,7 +1988,7 @@
   const camTarget = () => { const d = selDrone(); return d && hasPos(d) ? d : null; };
   const camLocked = () => S.mode3d && CAM_LOCKED.includes(CAM.mode) && !!camTarget();
   const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
-  const angDiff = (a, b) => ((b - a + 540) % 360) - 180;
+  const angDiff = RIDfacing.short;
   function groundOf3d(lat, lon) {   // terrain height (m above sea level): the 3D terrain when it is loaded, else the DEM tile reader
     let g = null;
     try { if (map.terrain) g = map.terrain.getElevationForLngLatZoom(maplibregl.LngLat.convert([lon, lat]), map.transform.tileZoom); } catch (e) { }
@@ -2289,7 +2259,7 @@
   const tilt = step => { haptic(); const g = CAM.glide, p = g && g.to && g.to.pitch != null ? g.to.pitch : map.getPitch(); camTurnTo({ pitch: clampN(p + step, 20, GM.on ? GM.maxTilt(map.getZoom()) : 80) }, 260); };
   $('#btn-tiltup').addEventListener('click', () => tilt(12));
   $('#btn-tiltdn').addEventListener('click', () => tilt(-12));
-  const turnNorth = () => { const n = $('#btn-north svg'); if (n) n.style.transform = `rotate(${-map.getBearing()}deg)`; };
+  const turnNorth = () => { const n = $('#btn-north svg'); if (n) RIDfacing.turn(n, -map.getBearing()); };
   map.on('rotate', turnNorth);
   window.RIDcam = { CAM, droneZ, takeoffGround, groundOf3d, camWanted, target: () => camTarget(), setCam: m => setCam(m) };   // for debugging over USB
   // sky and haze on the horizon when tilted
@@ -2573,7 +2543,7 @@
       const br = bearing(p.lat, p.lon, tLat, tLon);
       setF(el, 'to', fmtDist(dist(p.lat, p.lon, tLat, tLon)).replace(/ (mi|ft)$/, '<small>$1</small>'));
       setF(el, 'tolbl', `${pil ? 'to pilot' : 'to drone'} · ${compass(br)}`);
-      arrow.style.transform = `rotate(${Math.round(br - (p.heading != null ? p.heading : 0))}deg)`;
+      RIDfacing.turn(arrow, br - (p.heading != null ? p.heading : 0));
       arrow.classList.remove('hidden');
     } else {
       setF(el, 'to', '—'); setF(el, 'tolbl', pil ? 'to pilot' : 'to drone'); arrow.classList.add('hidden');
@@ -2617,7 +2587,7 @@
       const br = bearing(p.lat, p.lon, tLat, tLon);
       setH(el, 'to', distHtml(dist(p.lat, p.lon, tLat, tLon)));
       setH(el, 'dir', compass(br));
-      arrow.style.transform = `rotate(${Math.round(br - (p.heading != null ? p.heading : 0))}deg)`;
+      RIDfacing.turn(arrow, br - (p.heading != null ? p.heading : 0));
       arrow.classList.remove('hidden');
     } else { setH(el, 'to', '—'); setH(el, 'dir', ''); arrow.classList.add('hidden'); }
     setH(el, 'tolbl', pil ? 'to pilot' : 'to drone');
@@ -2775,7 +2745,7 @@
       const L = lookFrom(p, d), up = L.elev != null ? ` · look ${Math.max(0, Math.round(L.elev))}° up` : '';
       setF(inner, 'fromsub', (p.heading != null ? 'Arrow points from the way you are facing' : `Bearing ${Math.round(br)}° from north`) + up);
       const a = inner.querySelector('[data-f="arrow"] svg');
-      if (a) a.style.transform = `rotate(${Math.round(br - (p.heading != null ? p.heading : 0))}deg)`;
+      if (a) RIDfacing.turn(a, br - (p.heading != null ? p.heading : 0));
     } else {
       setF(inner, 'fromme', '—');
       setF(inner, 'fromsub', p ? 'No drone position yet' : 'Turn on location to see distance');

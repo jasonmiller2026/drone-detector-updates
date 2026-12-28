@@ -176,13 +176,17 @@
     drones = next; since = live.now;
   }
 
-  /** The same drone from a second place: the newer state, and the two tracks end to end. */
+  /**
+   * The same drone from a second place: the newer state, and the two tracks end to end. Newer by when its position was heard
+   * (posAt): a drone detector repeats a drone it lost for up to 10 s, and that old place would make the drone jump back and turn.
+   */
   function join(a, b) {
-    const [now, old] = a.lastSeen >= b.lastSeen ? [a, b] : [b, a];
+    const heard = d => d.posAt != null ? d.posAt : d.lastSeen;
+    const [now, old] = heard(a) >= heard(b) ? [a, b] : [b, a];
     const from = now.track.length ? now.track[0][0] : Infinity, to = now.track.length ? now.track[now.track.length - 1][0] : -Infinity;
     const d = { ...old };
     for (const [k, v] of Object.entries(now)) if (v != null || d[k] === undefined) d[k] = v;
-    d.firstSeen = Math.min(a.firstSeen, b.firstSeen); d.count = Math.max(a.count, b.count);
+    d.firstSeen = Math.min(a.firstSeen, b.firstSeen); d.lastSeen = Math.max(a.lastSeen, b.lastSeen); d.count = Math.max(a.count, b.count);
     if (now.liveS == null) delete d.liveS;
     d.track = [...old.track.filter(p => p[0] < from), ...now.track, ...old.track.filter(p => p[0] > to)];
     d.src = { ...(old.src || {}), ...(now.src || {}) };
