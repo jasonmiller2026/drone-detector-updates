@@ -60,6 +60,9 @@
   const PAL = ['#22d3ee', '#facc15', '#f97316', '#9fc928', '#ef4444', '#a855f7', '#14b8a6', '#ec4899', '#3b82f6', '#84cc16'];
   const CMAP = {};
   let cNext = 0;
+  // every flight of one drone on the map at once (allSet and on, by "Past flights"): the newest flights have a colour each and full strength
+  const ALL = { on: false, pick: '', busy: false, err: '', moved: false, box: '', turn: 0 };
+  const ALL_COL = ['#22d3ee', '#f97316', '#ec4899', '#a3e635', '#facc15', '#c084fc', '#ef4444', '#3b82f6', '#d6a06c'];
   function assignColors(drones) {
     for (const d of [...drones].sort((a, b) => a.firstSeen - b.firstSeen)) if (CMAP[d.id] == null) CMAP[d.id] = cNext++ % PAL.length;
   }
@@ -89,6 +92,7 @@
   function haptic() { try { A && A.haptic(); } catch (e) { } }
 
   const ICON = {
+    bellOff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.7 4.200A6 6 0 0 1 18 9c0 3.200.7 5.200 1.500 6.500M6.300 7.500C6.100 8 6 8.500 6 9c0 5-1.800 6.700-2.500 8H17M10 20.500a2.300 2.300 0 0 0 4 0M3.500 3.500l17 17"/></svg>',
     person: '<svg viewBox="0 0 24 24" fill="#fff"><circle cx="12" cy="7.3" r="3.7"/><path d="M4.3 20.6c.7-4.3 3.7-6.8 7.7-6.8s7 2.5 7.7 6.8z"/></svg>',
     // map pilot: a standing person holding a controller, in the drone's colour (Jason: "just a human icon, not a big round blob")
     pilotFig: '<svg viewBox="0 0 30 44" aria-hidden="true">' +
@@ -195,9 +199,7 @@
       const red = y < c, lx = x + (x < c ? -1 : 1) * R * .3, ly = y + (red ? -1 : 1) * R * .3;
       s += `<circle class="led" cx="${f1(lx)}" cy="${f1(ly)}" r="8" fill="url(#g-${red ? 'red' : 'green'})"/>`;
     });
-    const fs = plate.length > 5 ? 17 : plate.length > 3 ? 21 : 25, pw = Math.max(46, plate.length * fs * .64 + 14);
-    s += `<rect x="${f1(c - pw / 2)}" y="${c - 15}" width="${f1(pw)}" height="30" rx="9" fill="rgba(8,12,18,.86)" stroke="var(--acc)" stroke-width="2"/>` +
-      `<text x="${c}" y="${f1(c + fs * .36)}" text-anchor="middle" font-size="${fs}" font-weight="900" fill="#fff" font-family="Inter,system-ui,sans-serif" letter-spacing="-.5">${plate}</text>`;
+    s += RIDpics.plate(plate);
     return s + '</svg>';
   }
   /** Icon family from the model name: 'ag:T50/T25' (DJI declares some serial ranges for two models), 'ag:FC30', or 'cam'. */
@@ -208,11 +210,18 @@
     g = /FlyCart\s*(\d+)/i.exec(m);
     return g ? 'ag:FC' + g[1] : 'cam';
   }
+  /** The picture for a drone: its own drawing if there is one for its model (drone-pictures.js), 'pic:t25|T25P', else its family's. */
+  function iconOf(d) {
+    const key = RIDpics.keyOf(modelOf(d)), fam = famOf(d);
+    return key ? 'pic:' + key + (fam.startsWith('ag:') ? '|' + fam.slice(3) : '') : fam;
+  }
+  const isBig = icon => /^(ag:|pic:.*\||pic:(hylio|xag)$)/.test(icon);   // spray and cargo drones
   const ICONS = new Map();
   function iconSvg(fam) {
     let s = ICONS.get(fam);
     if (!s) {
-      if (fam.startsWith('ag:')) {
+      if (fam.startsWith('pic:')) s = RIDpics.html(...fam.slice(4).split('|'));
+      else if (fam.startsWith('ag:')) {
         const nm = fam.slice(3).split('/');
         s = agSvg(nm.length > 1 ? nm[0] + '/' + nm[1].replace(/^T/, '') : nm[0], AG[nm[0]] || AG.T50);
       } else s = DRONE_SVG;
@@ -221,12 +230,18 @@
     return s;
   }
   function setIcon(el, d, cls) {   // put the right drone picture in el, only when the model changes
-    const fam = famOf(d);
-    if (el.dataset.fam === fam) return;
-    el.dataset.fam = fam; el.innerHTML = iconSvg(fam);
-    if (cls) cls.classList.toggle('ag', fam.startsWith('ag:'));
+    const icon = iconOf(d);
+    if (el.dataset.fam === icon) return;
+    el.dataset.fam = icon; el.innerHTML = iconSvg(icon);
+    if (cls) cls.classList.toggle('ag', isBig(icon));
   }
-  window.RIDicons = { iconSvg, famOf };   // for checking the icons in a browser
+  document.addEventListener('error', e => {   // a drawing that can't be loaded: the family's picture instead
+    const pic = e.target.closest && e.target.closest('.dpic');
+    if (!pic) return;
+    RIDpics.drop(pic.dataset.pic);
+    pic.outerHTML = iconSvg(pic.dataset.num ? 'ag:' + pic.dataset.num : 'cam');
+  }, true);
+  window.RIDicons = { iconSvg, famOf, iconOf };   // for checking the icons in a browser
   document.querySelector('.banner-icon').innerHTML = DRONE_SVG;
 
   // ------------------------------------------------------------------ map
@@ -317,7 +332,7 @@
     // Terrain is switched on only in 3D view (apply3d). In 2D it made the drone and pilot icons
     // jump around while zooming, as coarser or finer elevation tiles loaded under them.
     const src = (id, extra) => map.addSource(id, Object.assign({ type: 'geojson', data: EMPTY }, extra || {}));
-    ['sua', 'nofly', 'stadium', 'laanc', 'topilot', 'reach', 'meacc', 'airtrails', 'trailold', 'links', 'shadow', 'stalk', 'trail3d', 'drone3d', 'airspace', 'airports', 'rpghost'].forEach(id => src(id));
+    ['sua', 'nofly', 'stadium', 'laanc', 'topilot', 'reach', 'meacc', 'airtrails', 'trailold', 'links', 'shadow', 'stalk', 'trail3d', 'drone3d', 'airspace', 'airports', 'allfl', 'rpghost'].forEach(id => src(id));
     src('trail', { lineMetrics: true });
     PARCELS.layers();   // property lines and owner names (parcels.js), under everything else
     addAviationLayers();
@@ -341,6 +356,16 @@
     // liquid glass"): a soft glow in the drone's colour, a dark edge so it stands out on fields, roads and trees, a thick opaque core
     // that brightens toward the drone, and a thin white highlight along it. The core stays opaque so crossings never stack into blotches.
     const TW = (a, b, c) => ['interpolate', ['linear'], ['zoom'], 10, a, 14, b, 17, c];
+    // all flights of one drone (allDraw): c colour, o strength, w width, z order; a dot where each starts, a ring where it ends
+    const ALLW = (a, b, c) => ['interpolate', ['linear'], ['zoom'], 10, ['*', a, ['get', 'w']], 14, ['*', b, ['get', 'w']], 17, ['*', c, ['get', 'w']]];
+    const isLine = ['==', ['get', 'k'], 'line'], isEnd = ['==', ['get', 'k'], 'end'], allLay = { ...lineLayout, 'line-sort-key': ['get', 'z'] };
+    map.addLayer({ id: 'allfl-case', type: 'line', source: 'allfl', filter: isLine, layout: allLay,
+      paint: { 'line-color': '#05080c', 'line-opacity': ['*', 0.6, ['get', 'o']], 'line-width': ALLW(3.6, 4.8, 6) } });
+    map.addLayer({ id: 'allfl-line', type: 'line', source: 'allfl', filter: isLine, layout: allLay,
+      paint: { 'line-color': ['get', 'c'], 'line-opacity': ['get', 'o'], 'line-width': ALLW(2, 2.8, 3.6) } });
+    map.addLayer({ id: 'allfl-dot', type: 'circle', source: 'allfl', filter: ['!', isLine], layout: { 'circle-sort-key': ['get', 'z'] },
+      paint: { 'circle-radius': ['*', 5, ['get', 'w']], 'circle-color': ['case', isEnd, '#05080c', ['get', 'c']], 'circle-opacity': ['get', 'o'],
+        'circle-stroke-width': ['case', isEnd, 2.4, 1.4], 'circle-stroke-color': ['case', isEnd, ['get', 'c'], '#05080c'], 'circle-stroke-opacity': ['get', 'o'] } });
     // flight replay: the whole flight, faint and dashed, under the part already flown
     map.addLayer({ id: 'rpghost', type: 'line', source: 'rpghost', layout: lineLayout,
       paint: { 'line-color': '#ffffff', 'line-opacity': 0.5, 'line-width': TW(1.2, 1.6, 2.2), 'line-dasharray': [1.6, 2.2] } });
@@ -377,12 +402,14 @@
     if (S.st) renderMap();
   });
   map.on('click', e => {
+    if (allTap(e.point)) return;
     const lay = ids => ids.filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
     const ap = map.queryRenderedFeatures(e.point, { layers: lay(['ap-dot', 'hp-dot']) });
     if (ap.length) { S.apt = ap[0].properties; S.aptLL = ap[0].geometry.coordinates; select('apt', S.apt.code || S.apt.IDENT, false); return; }
     const lines = PARCELS.lines(e.lngLat).concat((S.settings.airspace !== false ? avLines(e.point) : []).slice(0, 5));
     if (lines.length) spotCard(e.lngLat, lines); else if (spotPop) { spotPop.remove(); spotPop = null; }
-    if (S.sel && !S.rp && !camLocked()) { RPF.back = RPF.up = null; deselect(); } else if (sheetOpen()) setSheet('peek');
+    if (ALL.on && S.kind === 'flights') { if (ALL.pick) { ALL.pick = ''; pastDirty(); } else setSheet('mini'); }   // the list stays
+    else if (S.sel && !S.rp && !camLocked()) { RPF.back = RPF.up = null; deselect(); } else if (sheetOpen()) setSheet('peek');
   });
   // a one-finger drag takes over from Follow; two fingers (turn, tilt, pinch) keep following
   map.on('dragstart', e => {
@@ -494,7 +521,8 @@
 
   function pad() {
     const vis = Math.max(56, sheet.offsetHeight - stops()[S.sheet]) + cardLow();   // where the sheet is going, not mid-slide
-    return { top: S.safeTop + 90, bottom: Math.min(vis + 56, window.innerHeight * 0.66), left: 44, right: 80 };
+    const all = ALL.on && !S.rp;   // all flights: between its bar and the half-open list, where there is little room
+    return { top: all ? $('#all-bar').getBoundingClientRect().bottom + 14 : S.safeTop + 90, bottom: Math.min(vis + (all ? 20 : 56), window.innerHeight * 0.66), left: 44, right: 80 };
   }
 
   // ------------------------------------------------------------------ 3D geometry (floating drone + trail)
@@ -585,12 +613,14 @@
     if (c && c.key === key) return c;
     const clean = cleanTrack(tr);
     if (clean.length < 2) return null;
-    const lat0 = clean[0][1], lon0 = clean[0][2], kx = 111320 * Math.cos(rad(lat0));
-    const local = clean.map(p => [(p[2] - lon0) * kx, (p[1] - lat0) * M_LAT, p[3] == null ? 0 : p[3]]);
-    const P = chaikin(simplify(local, 0.8), 3);
-    const r = { key, lat0, lon0, kx, P, coords: P.map(p => [lon0 + p[0] / kx, lat0 + p[1] / M_LAT]) };
+    const r = { key, ...rounded(clean, 0.8, 3) };
     smoothCache.set(d.id, r);
     return r;
+  }
+  function rounded(clean, tol, iters) {
+    const lat0 = clean[0][1], lon0 = clean[0][2], kx = 111320 * Math.cos(rad(lat0));
+    const P = chaikin(simplify(clean.map(p => [(p[2] - lon0) * kx, (p[1] - lat0) * M_LAT, p[3] == null ? 0 : p[3]]), tol), iters);
+    return { lat0, lon0, kx, P, coords: P.map(p => [lon0 + p[0] / kx, lat0 + p[1] / M_LAT]) };
   }
   /** Direction of travel over the last ~12 m of the smoothed path (deg), or null when hovering. */
   function courseOf(d) {
@@ -1742,7 +1772,7 @@
   function updToPilot() {
     const p = me(), src = map.getSource('topilot'); if (!src) return;
     const d = selDrone() || (S.heroId && S.st ? S.st.drones.find(x => x.id === S.heroId) : null);
-    const show = p && d && hasPilot(d) && !gone(d) && dist(p.lat, p.lon, d.pilotLat, d.pilotLon) <= FAR_M;   // from another state it only crosses the map
+    const show = p && d && hasPilot(d) && !gone(d) && dist(p.lat, p.lon, d.pilotLat, d.pilotLon) <= 50 * MI;   // from another state it only crosses the map
     const key = show ? [p.lat.toFixed(5), p.lon.toFixed(5), d.pilotLat.toFixed(5), d.pilotLon.toFixed(5), dcol(d)].join() : '';
     if (key === S.toPilotKey) return;
     S.toPilotKey = key;
@@ -1904,7 +1934,7 @@
    *  the map already has, so after another move it had no room left and did nothing. */
   function viewOf([west, south, east, north], maxZoom = 22) {
     const a = maplibregl.MercatorCoordinate.fromLngLat([west, north]), b = maplibregl.MercatorCoordinate.fromLngLat([east, south]);
-    const p = pad(), W = Math.max(120, mapBox.clientWidth - p.left - p.right), H = Math.max(120, mapBox.clientHeight - p.top - p.bottom);
+    const p = pad(), W = Math.max(120, mapBox.clientWidth - p.left - p.right), H = Math.max(ALL.on && !S.rp ? 60 : 120, mapBox.clientHeight - p.top - p.bottom);
     return { center: new maplibregl.MercatorCoordinate((a.x + b.x) / 2, (a.y + b.y) / 2).toLngLat(), zoom: Math.min(maxZoom, Math.log2(Math.min(W / (b.x - a.x), H / (b.y - a.y)) / 512)), padding: p };
   }
   function fitAll(onlyLive, withMe = true) {
@@ -1922,9 +1952,9 @@
     map.easeTo({ ...viewOf(bb, 16), bearing: 0, duration: 900 });
     return true;
   }
-  // ---------- the map opens on the drone detectors, not on the phone (manage-13): the 50 miles around one, or all of
+  // ---------- the map opens on the drone detectors, not on the phone (manage-13): the 33 miles around one, or all of
   // several and never closer than that. The same each time the app comes back, until the map is moved or something is opened.
-  const FAR_M = 50 * MI;
+  const OPEN_M = 33 * MI;
   let home = null;      // the map stands on this: { key, auto (the opening view), all, cam }
   S.homeDue = true;     // go there with the next state from the phone app
   function around(all, m, ms, auto) {
@@ -1935,7 +1965,7 @@
     map.easeTo({ ...viewOf([lon - w, lat - h, lon + w, lat + h]), duration: ms }, { home: true });
   }
   const camNow = () => { const c = map.getCenter(); return [c.lng, c.lat, map.getZoom()]; };
-  map.on('movestart', e => { if (e.originalEvent) S.homeDue = false; });
+  map.on('movestart', e => { if (e.originalEvent) { S.homeDue = false; ALL.moved = true; } });
   map.on('moveend', e => { if (home && e.home) home.cam = camNow(); else if (home && home.cam && camNow().some((v, i) => Math.abs(v - home.cam[i]) > .01)) home = null; });
   map.on('resize', () => { if (home) around([...home.all.values()], home.m, 0, home.auto); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) S.homeDue = !S.sel && !S.rp; });
@@ -1943,15 +1973,15 @@
   function openingView() {
     if (S.sel || S.want || !window.RIDmine) return;
     const all = RIDmine.places();
-    if (S.homeDue) { if (all.length) around(all, FAR_M, S.fitted ? 900 : 0, true); return; }
+    if (S.homeDue) { if (all.length) around(all, OPEN_M, S.fitted ? 900 : 0, true); return; }
     if (!home || !home.auto || !all.length || map.isMoving()) return;
-    if (all.length !== home.all.size || all.some(p => { const q = home.all.get(p.serial); return !q || dist(p.lat, p.lon, q.lat, q.lon) > MI; })) around(all, FAR_M, 900, true);
+    if (all.length !== home.all.size || all.some(p => { const q = home.all.get(p.serial); return !q || dist(p.lat, p.lon, q.lat, q.lon) > MI; })) around(all, OPEN_M, 900, true);
   }
-  /** Tapped: the 50 miles around it; tapped again: its whole radar. */
+  /** Tapped: the 33 miles around it; tapped again: its whole radar. */
   function toDetectors(all) {
     if (camLocked()) setCam('free', true);
     const near = 1.1 * Math.max(...all.map(reach));
-    around(all, home && home.m === FAR_M && home.key === all.map(p => p.serial).join() ? near : FAR_M, 900, false);
+    around(all, home && home.m === OPEN_M && home.key === all.map(p => p.serial).join() ? near : OPEN_M, 900, false);
   }
   /** Until a drone detector says where it is: the drones and their pilots, wherever the phone is. The phone's own spot only when there
    *  is nothing else to show. */
@@ -2191,7 +2221,7 @@
   }
   function camUI() {
     const bar = $('#cam3d'); if (!bar) return;
-    bar.classList.toggle('hidden', !S.mode3d);
+    camShow();
     document.body.classList.toggle('is-3d', !!S.mode3d);
     placeAttrib();   // 3D adds buttons to the column: keep the map credits button below it, not behind it
     const has = !!camTarget();
@@ -2202,6 +2232,13 @@
       if (m === 'spin') b.classList.toggle('hidden', CAM.mode !== 'orbit');
     }
     camHint(); placeCam(); placeMarks();
+  }
+  // The camera buttons need a tapped drone. With one drone's flights on the map and their list open they
+  // would only cover the lines, so they stay away until a live drone is tapped or a flight is replayed.
+  function camShow() {
+    const bar = $('#cam3d'), was = bar.classList.contains('hidden');
+    bar.classList.toggle('hidden', !S.mode3d || ALL.on && !S.rp && S.kind === 'flights');
+    return was && !bar.classList.contains('hidden');
   }
   function placeCam() {
     const bar = $('#cam3d'); if (!bar || bar.classList.contains('hidden')) return;
@@ -2399,7 +2436,7 @@
     if (!row) return;
     const k = row.dataset.kind;
     if (k === 'past-drone') return pastDrone(row.dataset.id);
-    if (k === 'flight') { const f = RPD.byId.get(row.dataset.id); if (f && f.cloud) playCloud(f); else if (f) startReplay(f, { kind: 'flights', sel: 'flights' }); }
+    if (k === 'flight') { const f = RPD.byId.get(row.dataset.id); if (f && ALL.on) allPick(f); else if (f) playFlight(f); }
     else if (k === 'day') { const x = (RPD.days || []).find(y => y.day === row.dataset.id); if (x) rpLoadDay(x); }
     else select(k, row.dataset.id, true);
   });
@@ -2417,7 +2454,7 @@
       if (kind === 'ac') { const a = (S.st.aircraft || []).find(x => x.hex === id); if (a) flyTo(a.lat, a.lon, 12); }
     }
   }
-  function deselect() { if (S.rp) return stopReplay(); if (S.kind === 'flights' && RPF.drone && RPF.up) return pastUp(); const back = S.kind === 'flights' && RPF.back; RPF.back = null; S.sel = null; S.kind = null; S.follow = false; S.view = ''; renderSheet(); if (S.mapReady) renderMap(); if (S.mode3d) setCam('free', true); if (back) back(); }
+  function deselect() { if (S.rp) return stopReplay(); if (S.kind === 'flights') allOff(); if (S.kind === 'flights' && RPF.drone && RPF.up) return pastUp(); const back = S.kind === 'flights' && RPF.back; RPF.back = null; S.sel = null; S.kind = null; S.follow = false; S.view = ''; renderSheet(); if (S.mapReady) renderMap(); if (S.mode3d) setCam('free', true); if (back) back(); }
 
   function selDrone() { return S.kind === 'drone' && S.st ? S.st.drones.find(x => x.id === S.sel) : null; }
   function doAct(a) {
@@ -2426,7 +2463,9 @@
     if (a === 'back') return deselect();
     if (a === 'flights') return openFlights();
     if (a === 'pastmore') return pastCloud();
+    if (a === 'allpaths') { ALL.err = ''; return pastDirty(); }
     if (a === 'mine' && window.RIDmine) return RIDmine.open();
+    if (a === 'alerts' && A && A.allowAlerts) return A.allowAlerts();
     if (a === 'replay' && d) return replayDrone(d);
     if (a === 'name') { const x = d ? d.serial : RPF.drone; if (x) RIDnames.ask(x); return; }
     if (a === 'dronepast' && d) return droneFlights(d);
@@ -2471,9 +2510,10 @@
   // ---------- list view
   const LIST = `
     <div class="sh-head"><div class="sh-title">Drones</div><button class="sh-hist" data-act="flights" aria-label="Past flights">${ICON.hist}<span data-f="histw">Past flights</span></button><div class="sh-sub"><span class="sh-near" data-f="near"></span><span data-f="count"></span></div></div>
+    <button class="off-note bell hidden" data-f="alertsoff" data-act="alerts">${ICON.bellOff}<b>Drone alerts are off on this phone</b><span>Turn on</span></button>
     <button class="off-note hidden" data-f="offnote" data-act="mine"></button>
-    <div class="empty hidden" data-f="empty"><div class="radar"></div><div><div class="empty-title">Listening for Remote ID</div>
-      <div class="empty-sub" data-f="emptysub">Drones show up here the moment the receiver hears them.</div></div></div>
+    <div class="empty hidden" data-f="empty"><div class="radar"></div><div><div class="empty-title" data-f="emptytitle"></div>
+      <div class="empty-sub" data-f="emptysub">Drones show up here the moment your drone detector hears them.</div></div></div>
     <button class="row past-card" data-f="past" data-act="flights"><span class="pc-icon">${ICON.hist}</span><span class="pc-main"><span class="pc-name">Past flights</span><span class="pc-sub">Replay drones heard before</span></span>
       <svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <div class="row hero-card hidden" data-f="hero" data-kind="drone">
@@ -2607,6 +2647,7 @@
     drones.sort((a, b) => (isLive(b) - isLive(a)) || (since(b) - since(a)));
     const nLive = drones.filter(isLive).length;
     setF(inner, 'count', drones.length ? `${nLive} live${drones.length > nLive ? ` · ${drones.length - nLive} earlier` : ''}` : '');
+    inner.querySelector('[data-f="alertsoff"]').classList.toggle('hidden', !st.alertsOff);   // alert-26
     const nOff = window.RIDlive ? RIDlive.list().length : 0, offNote = inner.querySelector('[data-f="offnote"]');   // manage-11
     offNote.classList.toggle('hidden', !nOff);
     if (nOff) setF(inner, 'offnote', `Live view is off for ${nOff === 1 ? '1 drone detector' : nOff + ' drone detectors'} <span>Change</span>`);
@@ -2615,11 +2656,12 @@
     inner.querySelector('[data-f="past"]').classList.toggle('slim', drones.length > 0);   // one line once there is a drone to look at
     inner.querySelector('[data-f="histw"]').classList.toggle('hidden', drones.length > 0);   // the slim bar's button: its words make room for the drone
     const u = st.usb || {};
-    const hl = st.handhelds && st.handhelds.list || [], ios = A && A.platform === 'ios';   // an iPhone reads no USB receiver
-    let es = 'Drones show up here the moment the receiver hears them.';
-    if (!st.demo && u.state !== 'connected') es = u.state === 'no-permission' ? 'Tap Allow on the USB prompt to read the receiver.'
-      : hl.some(h => h.state === 'approved') ? 'Drones show up here the moment your drone detector hears them.'
-      : ios ? hl.length ? 'Your drone detector isn’t connected.' : 'Add your drone detector in Settings.' : 'Plug the receiver into the phone’s USB-C port.';
+    const own = window.RIDmine ? RIDmine.reach() : null;   // the drone detectors, by Bluetooth or through the cloud
+    const watching = !!(st.demo || st.detectors || u.state === 'connected' || (own && own.on));
+    empty.classList.toggle('asleep', !watching);
+    setF(inner, 'emptytitle', watching ? 'Listening for Remote ID' : 'Not watching for drones');
+    let es = 'Drones show up here the moment your drone detector hears them.';
+    if (!st.demo && !st.detectors && u.state !== 'connected') es = u.state === 'no-permission' ? 'Tap Allow on the USB prompt to read the drone detector.' : own ? own.sky : 'Add your drone detector in Settings.';
     if (!p) es += ' Location is off, so distances are hidden.';
     setF(inner, 'emptysub', esc(es));
     const hero = drones[0] || null, hbox = inner.querySelector('[data-f="hero"]');
@@ -2766,7 +2808,7 @@
     if (d.altGeo != null) bits.push(`<b>GPS alt</b> ${ft(d.altGeo)} ft`);
     if (d.src) for (const [k, v] of Object.entries(d.src)) {
       const nm = (S.st.detectors || []).find(x => x.id === k);
-      bits.push(`<b>${esc(nm ? nm.name : k.startsWith('handheld') ? hhName(k.slice(9)) : { board: 'Receiver', rider: 'RIDER', phone: 'Phone' }[k] || k)}</b> ${v.rssi != null ? Math.round(v.rssi) + ' dBm, ' : ''}${ago(S.t - v.last)}, ${v.n} msgs`);
+      bits.push(`<b>${esc(nm ? nm.name : k.startsWith('handheld') ? hhName(k.slice(9)) : { board: 'USB' }[k] || k)}</b> ${v.rssi != null ? Math.round(v.rssi) + ' dBm, ' : ''}${ago(S.t - v.last)}, ${v.n} msgs`);
     }
     setF(inner, 'meta', bits.join(' · '));
   }
@@ -2830,6 +2872,7 @@
     }
     if (!d) PARCELS.leave();
     if (key === 'flights') rpList(); else if (d) renderDetail(d); else if (a) renderAc(a); else if (ap) renderApt(ap); else renderList();
+    if (camShow()) placeCam();
     if (S.rp) rpBar();   // a rebuilt card gets its timeline filled straight away, also while paused
   }
 
@@ -2838,6 +2881,7 @@
   const hhName = key => (hhList().find(h => h.key === key) || {}).name || hhNames[key] || 'Drone detector';
   function renderStatus() {
     const st = S.rp && S.liveSt ? S.liveSt : S.st, u = st.usb || {};
+    alertsRow(st);
     const nLive = st.drones.filter(isLive).length, nAc = S.settings.aircraft ? (st.aircraft || []).filter(a => !a.ground).length : 0;
     let cls, txt;
     if (st.detectors) {   // live test bridge: one entry per detector
@@ -2846,49 +2890,29 @@
       txt = st.detectors.map(x => `${x.name} ${x.state !== 'connected' ? 'unplugged' : quiet(x) ? 'quiet' : 'live'}${x.perMin ? ' · ' + x.perMin + ' msg/min' : ''}`).join(' · ');
     } else if (st.demo) { cls = 'demo'; txt = ''; }   // the DEMO chip already says it
     else if (u.state === 'connected') {
-      // spec see-11 / rx-2 / rx-4: live = a drone from the receiver in the last 15 s; listening = any line, heartbeat
-      // included, in the last 30 s (or opened under 30 s ago); quiet = nothing at all for 30 s. The bought board's
-      // heartbeat comes about every 10 s with no drone around. An older app without lastDrone: a line and a live drone.
+      // A drone detector on the USB cable. live = a drone from it in the last 15 s; listening = a drone or its heartbeat
+      // in the last 30 s (or it said hello under 30 s ago); quiet = neither for 30 s (spec see-11).
+      // An older app without lastDrone: a line and a live drone.
       const lastDrone = u.lastDrone != null ? u.lastDrone : (nLive ? u.lastLine || 0 : 0);
-      if (st.t - lastDrone < 15) { cls = 'ok'; txt = 'Receiver live'; }
-      else if (st.t - Math.max(u.lastLine || 0, u.since || 0) < 30) { cls = 'ok'; txt = 'Receiver listening'; }
-      else { cls = 'warn'; txt = 'Receiver quiet · tap RSET'; }
+      if (st.t - lastDrone < 15) { cls = 'ok'; txt = 'USB live'; }
+      else if (st.t - Math.max(u.lastLine || 0, u.since || 0) < 30) { cls = 'ok'; txt = 'USB listening'; }
+      else { cls = 'warn'; txt = 'USB quiet'; }
     }
     else if (u.state === 'no-permission') { cls = 'warn'; txt = 'Allow USB access'; }
-    else if (u.state === 'error') { cls = 'bad'; txt = 'Receiver error'; }
+    else if (u.state === 'error') { cls = 'bad'; txt = 'USB error'; }
+    else if (u.state === 'old-app') { cls = 'warn'; txt = 'Update the app to use this drone detector'; }
     else if (u.state === 'starting') { cls = ''; txt = 'Starting…'; }
-    else if (A && A.platform === 'ios') { cls = 'bad'; txt = 'Add your drone detector in Settings'; }   // iPhone: no USB receiver, only the handheld
-    else { cls = 'bad'; txt = 'Plug in the receiver'; }
-    // The drone detectors, by Bluetooth or through the cloud (hand-20, words in detectors.js), then a Dronetag RIDER and the phone's own radios
-    const extra = [], alone = !st.demo && (u.state === 'no-device' || !u.state), ios = A && A.platform === 'ios';
+    else { cls = 'bad'; txt = 'Add your drone detector in Settings'; }
+    // The drone detectors, by Bluetooth or through the cloud (hand-20, words in detectors.js)
+    const extra = [], alone = !st.demo && !['connected', 'no-permission', 'error', 'old-app', 'starting'].includes(u.state);
     const dd = !st.detectors && !st.demo && window.RIDmine ? RIDmine.reach() : null;
-    let extraOk = !!(dd && dd.on);   // something besides the USB receiver is listening
+    const extraOk = !!(dd && dd.on);   // something besides the USB cable is listening
     if (dd && !dd.text) { if (!alone) extra.push('Drone detector connected'); }   // on its own, its icons say it
     else if (dd) extra.push(alone || /detector/.test(dd.text) ? dd.text : 'Drone detector: ' + dd.text.replace(/^(Connected|Not|None)\b/, w => w.toLowerCase()));
-    const rd = !st.detectors && st.rider && st.rider.state !== 'off' ? st.rider : null;   // Dronetag RIDER over Bluetooth
-    const rOk = !!rd && rd.state === 'connected';
-    if (rd) {
-      extra.push(rOk ? (st.t - (rd.lastData || 0) < 15 ? 'RIDER live' : 'RIDER connected') :
-        ({ connecting: 'Connecting to RIDER…', searching: 'Looking for RIDER…', 'no-permission': 'RIDER: allow Nearby devices',
-           'bluetooth-off': 'RIDER: turn on Bluetooth', 'no-bluetooth': 'No Bluetooth', 'location-off': 'RIDER: turn on Location' }[rd.state] || 'RIDER ' + rd.state));
-      if (rOk) extraOk = true;
-    }
-    const pLive = st.phone && st.t - (st.phone.lastData || 0) < 15;
-    let ph = !st.detectors && st.phone && st.phone.state !== 'off' ? st.phone : null;   // the phone's own Bluetooth + Wi-Fi
-    // Left out while a drone detector is connected: it hears far more, and the line has to fit. An iPhone hears few drones by
-    // itself, so it is named only while it does hear one (rx-14); Settings says what it needs.
-    if (ph && ((dd && dd.on) || (ios && (ph.state !== 'listening' || !pLive)))) ph = null;
-    if (ph) {
-      const pOk = ph.state === 'listening';
-      extra.push(pOk ? (pLive ? 'Phone live' : 'Phone scanning') :   // "scanning", not "listening" (Jason 2026-11-18)
-        ({ 'no-nearby': 'Phone: allow Nearby devices', 'no-permission': 'Phone: allow Location', 'location-off': 'Phone: turn on Location',
-           'radios-off': 'Phone: turn on Bluetooth or Wi-Fi' }[ph.state] || 'Phone ' + ph.state));
-      if (pOk) extraOk = true;
-    }
     const listening = cls === 'ok' || st.demo || extraOk;
     if (extra.length || (dd && alone)) {
       const eTxt = extra.join(' · ');
-      if (alone) { txt = eTxt; cls = dd && !rOk ? dd.dot : extraOk ? 'ok' : 'warn'; }   // with a drone detector, the dot is about that one
+      if (alone) { txt = eTxt; cls = dd.dot; }   // with a drone detector, the dot is about that one
       else txt = txt ? txt + ' · ' + eTxt : eTxt;
     }
     // "0 drones" only while something listens: with nothing connected it would read as a clear sky
@@ -2908,6 +2932,8 @@
   function showBanner(a) {
     $('#banner-title').textContent = a.title;
     $('#banner-body').textContent = a.body;
+    const d = S.st && S.st.drones.find(x => x.id === a.id);
+    $('.banner-icon').innerHTML = d ? iconSvg(iconOf(d)) : DRONE_SVG;
     const b = $('#banner');
     b.classList.remove('hidden'); b.style.animation = 'none'; void b.offsetWidth; b.style.animation = '';
     b.onclick = () => { b.classList.add('hidden'); select('drone', a.id, true); };
@@ -3060,26 +3086,24 @@
   if (vv) { vv.addEventListener('resize', fitKeyboard); vv.addEventListener('scroll', fitKeyboard); }
   document.addEventListener('focusin', () => { if (kbWas) setTimeout(showBox, 0); });
   document.addEventListener('transitionend', e => { if (e.propertyName === 'padding-bottom' && e.target.matches('.modal')) showBox(); });   // the card has stopped moving
-  if (!A) { $('#set-rider')?.classList.add('hidden'); $('#set-phone')?.classList.add('hidden'); }   // both need the phone app's radios
-  // what the phone's own radios can hear, under the "Phone's own radios" switch
-  function phoneCaps(p) {
-    const c = p && p.caps;
-    if (!c || p.state === 'off') return '';
-    const no = A && A.platform === 'ios' && { 'no-nearby': 'allow Bluetooth for Drone Lookout in the iPhone’s Settings', 'radios-off': 'Bluetooth is off', 'no-bluetooth': 'this device has no Bluetooth' }[p.state];
-    if (no) return `<br>Not listening: ${no}.`;
-    const r = [];
-    if (c.bt) r.push(c.btLr ? 'Bluetooth 4 + 5 long range' : c.bt5 ? 'Bluetooth 4 + 5' : 'Bluetooth 4');
-    if (c.wifiBeacon) r.push('Wi-Fi beacons' + (c.wifiEvery > 10 ? ' (every 30 s; turn off Wi-Fi scan throttling in Developer options for every 5 s)' : ' (every 5 s)'));
-    if (c.nan) r.push('Wi-Fi NAN');
-    const n = c.byTech ? Object.entries(c.byTech).map(([k, v]) => `${k} ${v}`).join(', ') : '';
-    return r.length ? `<br>This phone listens with: ${esc(r.join(', '))}.${n ? ' Heard: ' + esc(n) + '.' : ''}` : '';
+  // The drone detector's USB-C cable, Android only (rx-1, rx-5)
+  function usbRow(u) {
+    const say = { asking: 'Checking what is plugged in…', connected: 'Your drone detector is connected by cable.', other: 'What is plugged in did not answer as our drone detector.',
+      'old-app': 'Update the app to use this drone detector.', 'no-permission': 'Tap Allow on the USB prompt to read the drone detector.', error: 'The cable stopped. Plug it in again, or tap Reconnect.' };
+    const el = $('#usb-sub'), t = say[u && u.state] || 'Reads your drone detector without Bluetooth.';
+    if (el && el.textContent !== t) el.textContent = t;
   }
+  /** No drone alert can show on this phone (alert-26): the phone app says so with every state. */
+  function alertsRow(st) {
+    const off = !!(st && st.alertsOff);
+    $('#row-alerts').classList.toggle('hidden', !off); $('#row-sound').classList.toggle('hidden', off);
+  }
+  $('#row-usb').classList.toggle('hidden', !A);   // a browser has no cable to read
+  $('#btn-alerts').addEventListener('click', () => { haptic(); if (A && A.allowAlerts) A.allowAlerts(); });
   function syncSettings() {
     for (const cb of modal.querySelectorAll('[data-set]')) cb.checked = !!S.settings[cb.dataset.set];
-    const pst = (S.liveSt || S.st || {}).phone;
-    const pc = $('#phone-caps'); if (pc) pc.innerHTML = phoneCaps(pst);
-    // app 0.2.13 and older have no phone radios: hide the switch there, so these screens can ship before the 0.2.14 app
-    $('#set-phone')?.classList.toggle('hidden', !A || !pst);
+    usbRow((S.liveSt || S.st || {}).usb);
+    alertsRow(S.liveSt || S.st);
     if (window.RIDmine) RIDmine.tick();
     try { if (A && A.updateStatus) renderUpdate(JSON.parse(A.updateStatus())); } catch (e) { }
     const v = A ? A.version() : 'browser preview', lp = A ? A.logsPath() : '';
@@ -3226,6 +3250,7 @@
   else $('#btn-sky').remove();
   $('#btn-fit').addEventListener('click', () => {
     haptic();
+    if (ALL.on && !S.rp) { Object.assign(ALL, { moved: false, box: '' }); return allDraw(); }
     if (fitAll(true) || fitAll(false)) toast('Showing all drones, pilots and you', 1600);
     else toast('No drones to show yet', 1600);
   });
@@ -3255,7 +3280,7 @@
         // a new flight after 90 s of silence, unless it was in the air on both sides of the gap (signal lost mid-flight, up to 20 min)
         if (!s || (t - s.last > RP_GAP && !(s.up && up && t - s.last < 1200))) { s = { id, pts: [], pil: [], first: t, last: t, meta: {}, by: new Set() }; open.set(id, s); sessions.push(s); }
         s.last = t; s.up = up;
-        const by = o.by || str(u, 'src'); if (by) s.by.add(by);        // a drone detector's serial, "usb", "rider" or "phone" (replay-15)
+        const by = o.by || str(u, 'src'); if (by) s.by.add(by);        // a drone detector's serial; "usb", "phone" or "rider" in flights saved by older versions (replay-15)
         for (const k of ['serial', 'model', 'MAC']) { const v = str(u, k); if (v) s.meta[k] = v; }
         const fq = num(u.freq); if (fq != null) s.meta.freq = fq;
         const pl = ll(num(u.pilot_lat), num(u.pilot_lon));
@@ -3346,7 +3371,7 @@
       const r = await fetch(x.src, { cache: 'no-store' });
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const text = await r.text();
-      if (drone && !text.includes(drone)) { (x.without = x.without || new Set()).add(drone); x.loading = false; rpList(); return []; }
+      if (drone && !text.includes(drone)) { (x.without = x.without || new Set()).add(drone); x.loading = false; rpList(); allBar(); return []; }
       x.flights = parseFlights(text).sort((a, b) => b.t0 - a.t0);
       for (const f of x.flights) { f.day = x.day; RPD.byId.set(f.id, f); }
     } catch (e) { x.flights = []; x.err = true; log('REPLAY', 'could not read ' + x.day + ': ' + e.message); }
@@ -3390,7 +3415,7 @@
     return [...keys].map(k => [k, heardName(k)]);
   }
 
-  function pastDirty() { RPD.rev++; rpList(); }
+  function pastDirty() { RPD.rev++; rpList(); allDraw(); }
   /** The flights to list. One heard by the phone and by drone detectors in the cloud, or by several of them, shows once: the
    *  longest version of it, the phone's own if that is within 2 min as long. */
   function pastItems() {
@@ -3422,6 +3447,7 @@
   }
   /** One drone's own flights, from "Drones"; Back returns to the same place in it. */
   function pastDrone(k) {
+    allOff();
     Object.assign(RPF, { drone: k, droneDays: 0, up: { y: inner.scrollTop } });
     pastShow(0); pastCloud(); pastRead();
   }
@@ -3431,11 +3457,13 @@
   function droneFlights(d) {
     const k = droneKey(d), fr = S.rp && S.rp.from;
     if (fr && fr.kind === 'flights') { stopReplay(); return pastDrone(k); }
+    if (ALL.on && RPF.drone === k) return allList();
     openFlights({ drone: k, back: () => { if (S.st.drones.some(x => x.id === (fr ? fr.sel : d.id))) select('drone', fr ? fr.sel : d.id); } });
   }
 
   async function openFlights({ by = '', back = null, drone = '' } = {}) {
     if (S.rp) stopReplay(true);
+    allOff();
     S.kind = 'flights'; S.sel = 'flights'; S.view = '';
     Object.assign(RPF, { by, back, drone, droneDays: 0, up: null, tab: 'flights' }); RPD.cloud = new Map(); RPD.rev++;
     if (curY() > stops().half + 1) setSheet('half');   // closed or less than half open: open to half
@@ -3463,12 +3491,13 @@
   function pastPick(to) {
     if (RPF.drone && to.days != null) RPF.droneDays = to.days;
     else { Object.assign(RPF, to); if (to.days != null) store.set('pastDays', to.days); }
+    Object.assign(ALL, { moved: false, box: '' });
     pastDirty(); pastCloud(); pastRead();
   }
   /** What the account's drone detectors sent to the cloud, newest first, back to where the list starts. */
   async function pastCloud() {
     const by = RPF.by, drone = RPF.drone, key = pastKey();
-    if (!cloudOn() || by && mineList().length && !mineList().some(d => d.serial === by)) return;   // e.g. the USB receiver: it sends nothing to the cloud
+    if (!cloudOn() || by && mineList().length && !mineList().some(d => d.serial === by)) return;   // e.g. heard over USB or by the phone itself: those send nothing to the cloud
     const c = RPD.cloud.get(key) || { flights: [], lost: [], next: 0, busy: false, err: '' };
     if (c.busy) return;
     RPD.cloud.set(key, c); c.busy = true; c.err = ''; pastDirty();
@@ -3487,6 +3516,7 @@
     } catch (e) { c.err = e.type ? 'Your drone detectors’ flights didn’t load. Try again later.' : 'No connection, so only flights saved on this phone show.'; }
     c.busy = false; pastDirty();
   }
+  const playFlight = f => f.cloud ? playCloud(f) : startReplay(f, { kind: 'flights', sel: 'flights' });
   async function playCloud(f) {
     if (RPD.opening) return;
     RPD.opening = f.id; pastDirty();
@@ -3497,33 +3527,133 @@
     if (r) startReplay(r, { kind: 'flights', sel: 'flights' }); else { toast(say, 3500); pastDirty(); }
   }
 
+  // ---------- "Show all flights on map" (replay-19 to replay-22): every listed flight of one drone, each in the color of the dot in its
+  // row. Only while it is switched on, and never kept. The phone's own flights are drawn from its log, the account's from the cloud
+  // (drones.paths, about 200 points a flight), 40 at a time, the newest first.
+  const allItems = () => ALL.on ? [...pastItems()].sort((a, b) => b.t0 - a.t0) : [];
+  const allName = () => nameOf({ serial: MAC_ID.test(RPF.drone) ? undefined : RPF.drone, model: (pastItems().find(f => f.model) || {}).model });
+  function allPath(P) {   // [seconds, lat, lon, height] to map corners; one corner for a drone that never moved
+    const clean = cleanTrack(P);
+    return clean.length < 2 ? clean.map(p => [p[2], p[1]]) : rounded(clean, 2, 2).coords;
+  }
+  function allLine(f) {   // null: it never sent a position; undefined: not here yet
+    if (f.line === undefined && f.pts) f.line = f.pts.length ? allPath(f.pts) : null;
+    return f.line;
+  }
+  function allSet(on) {
+    allOff();
+    if (on) {
+      ALL.on = true; S.follow = false; S.homeDue = false;
+      if (S.mode3d) setCam('free', true);
+      setSheet('half');
+    }
+    pastDirty(); allScroll();
+  }
+  /** The list moved to the picked flight, or to the switch, so that the flights' rows show under the map. */
+  function allScroll() {
+    const el = ALL.on && (inner.querySelector('.rp-row.picked') || inner.querySelector('.past-all'));
+    if (el) inner.scrollTo({ top: Math.max(0, inner.scrollTop + el.getBoundingClientRect().top - inner.getBoundingClientRect().top - 8), behavior: 'smooth' });
+  }
+  function allOff() {
+    if (!ALL.on) return;
+    Object.assign(ALL, { on: false, pick: '', busy: false, err: '', moved: false, box: '', turn: ALL.turn + 1 });
+    allDraw();
+  }
+  function allDraw() {
+    allBar();
+    if (!S.mapReady) return;
+    const F = [], box = [180, 90, -180, -90], list = S.rp ? [] : allItems();
+    const old = Math.max(.2, .55 - list.length / 500);   // the more flights, the fainter the older ones
+    if (!S.rp && !list.some(f => f.id === ALL.pick)) ALL.pick = '';
+    list.forEach((f, i) => {
+      const line = allLine(f); if (!line) return;
+      const on = f.id === ALL.pick, fresh = i < ALL_COL.length;
+      const p = { id: f.id, c: ALL_COL[i % ALL_COL.length], z: on ? 1 : -i, w: on ? 1.6 : fresh ? 1 : .65, o: on ? 1 : (ALL.pick ? .27 : 1) * (fresh ? .95 : old) };
+      const add = (k, type, coordinates) => F.push({ type: 'Feature', properties: { ...p, k }, geometry: { type, coordinates } });
+      if (line.length > 1) { add('line', 'LineString', line); add('end', 'Point', line[line.length - 1]); }
+      add('start', 'Point', line[0]);
+      for (const [x, y] of line) { box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y); box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], y); }
+    });
+    if (F.length || ALL.drawn) map.getSource('allfl').setData(fc(F));
+    ALL.drawn = F.length > 0;
+    if (F.length && !ALL.moved && ALL.box !== String(box)) { ALL.box = String(box); map.easeTo({ ...viewOf(box, 17), bearing: 0, duration: 900 }); }
+    if (list.length && !ALL.err) allRead();
+  }
+  async function allRead() {
+    const turn = ALL.turn, need = () => allItems().filter(f => allLine(f) === undefined).slice(0, 40);
+    if (ALL.busy || !need().length) return;
+    ALL.busy = true;
+    try {
+      for (let some; (some = need()).length;) {
+        const got = new Map((await RIDmine.paths(some.map(f => f.flightId))).map(p => [p.flightId, p.points]));
+        for (const f of some) f.line = got.has(f.flightId) ? allPath(got.get(f.flightId).map(([t, lat, lon]) => [t / 1000, lat, lon])) : null;
+        if (ALL.turn !== turn) return;   // switched off meanwhile
+        pastDirty();
+      }
+    } catch (e) { if (ALL.turn === turn) ALL.err = e.type ? 'Some flights’ paths didn’t load. Try again later.' : 'No connection, so only flights saved on this phone are on the map.'; }
+    if (ALL.turn === turn) { ALL.busy = false; pastDirty(); }
+  }
+  /** A tap on a flight, in its row or on the map: the first shows it, the second replays it. */
+  function allPick(f, onMap) {
+    if (allLine(f) === null) return toast('That drone never sent its position, so there is no path to show.', 3500);
+    if (ALL.pick === f.id) return playFlight(f);
+    haptic();
+    ALL.pick = f.id;
+    if (S.kind !== 'flights') allList(); else if (!onMap && curY() < stops().half - 1) setSheet('half');   // so the map shows
+    pastDirty();
+    const line = allLine(f), xs = (line || []).map(q => q[0]), ys = (line || []).map(q => q[1]);
+    if (!onMap && line) { ALL.moved = true; map.easeTo({ ...viewOf([Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], 17), bearing: 0, duration: 900 }); }
+    if (onMap) allScroll();
+  }
+  function allTap({ x, y }) {
+    if (!ALL.on || S.rp) return false;
+    for (const r of [4, 14]) {
+      const hit = map.queryRenderedFeatures([[x - r, y - r], [x + r, y + r]], { layers: ['allfl-line', 'allfl-dot'] })[0], f = hit && RPD.byId.get(hit.properties.id);
+      if (f) { allPick(f, true); return true; }
+    }
+    return false;
+  }
+  /** The list these flights are from, half open. */
+  function allList() { S.kind = 'flights'; S.sel = 'flights'; S.view = ''; S.follow = false; setSheet('half'); inner.scrollTop = 0; renderSheet(); renderMap(); allScroll(); }
+  function allBar() {
+    const on = ALL.on && !S.rp, bar = $('#all-bar');
+    bar.classList.toggle('hidden', !on);
+    if (camShow()) placeCam();
+    if (!on) return;
+    const list = allItems(), n = list.filter(allLine).length, c = RPD.cloud.get(pastKey());
+    const wait = ALL.busy || c && c.busy || (RPD.days || []).some(x => x.loading);
+    $('#all-text').textContent = wait ? 'Loading flights…' : `${n === list.length ? n : `${n} of ${list.length}`} flight${list.length === 1 ? '' : 's'} of ${allName()}`;
+  }
+  $('#all-text').addEventListener('click', () => { haptic(); if (S.kind !== 'flights') allList(); else setSheet(sheetOpen() ? 'mini' : 'half'); ALL.box = ''; allDraw(); });
+  $('#all-x').addEventListener('click', () => { haptic(); allSet(false); });
+
   function flightsHtml() {
     return `
     <div class="det-head"><button class="back" data-act="back" aria-label="Back">${ICON.back}</button>
       <div class="det-title"><div class="t1" data-f="ftitle"></div><div class="t2" data-f="fsub"></div></div></div>
     <div data-f="ffil"></div>
     <div data-f="flist"></div>
-    <div class="meta" style="margin-top:14px">${A ? 'Every drone the receiver hears is saved on this phone, so its flight can be replayed after it ends. ' +
-      'A flight ends at a landing or after 90 s with no signal.' : 'This web page has no receiver, so only the demo flights can be replayed here.'}</div>`;
+    <div class="meta" style="margin-top:14px">${A ? 'Every drone your drone detector hears is saved on this phone, so its flight can be replayed after it ends. ' +
+      'A flight ends at a landing or after 90 s with no signal.' : 'This web page has no drone detector, so only the demo flights can be replayed here.'}</div>`;
   }
   const andList = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
-  function rpRow(f) {
-    const c = CMAP[f.droneId], heard = [...(f.heard || f.by)].map(heardName);
-    const facts = f.cloud ? [f.closest == null ? '' : `Closest ${fmtDist(f.closest)}`, f.maxH == null ? '' : `${f.closest == null ? 'Up' : 'up'} to ${ft(f.maxH)} ft`].filter(Boolean).join(' · ') || `${f.records} messages`
+  function rpRow(f, all) {   // all: its place among all the flights on the map, or null
+    const c = CMAP[f.droneId], none = all != null && allLine(f) === null, on = all != null && ALL.pick === f.id, heard = [...(f.heard || f.by)].map(heardName);
+    const facts = none ? 'No path: it never sent its position' : f.cloud ? [f.closest == null ? '' : `Closest ${fmtDist(f.closest)}`, f.maxH == null ? '' : `${f.closest == null ? 'Up' : 'up'} to ${ft(f.maxH)} ft`].filter(Boolean).join(' · ') || `${f.records} messages`
       : `Up to ${ft(f.maxH)} ft · ${fmtDist(f.distM)} flown${f.top ? ` · ${mph(f.top)} mph top` : ''}`;
-    return `<div class="row rp-row" data-kind="flight" data-id="${esc(f.id)}" style="--dc:${PAL[c == null ? 0 : c]}">
-      <div class="r-icon">${iconSvg(famOf(f))}</div>
+    return `<div class="row rp-row${on ? ' picked' : ''}" data-kind="flight" data-id="${esc(f.id)}" style="--dc:${all != null ? ALL_COL[all % ALL_COL.length] : PAL[c == null ? 0 : c]}">
+      ${all != null ? `<span class="rp-dot${none ? ' none' : ''}"></span>` : `<div class="r-icon">${iconSvg(iconOf(f))}</div>`}
       <div class="r-main"><div class="r-title"><span>${rpWhen(f)}</span><span class="rp-len">${rpMin(f.t1 - f.t0)}</span></div>
         ${RPF.drone ? '' : `<div class="rp-sub">${esc(named(f) ? named(f) + ' · ' + shortModel(f) : modelOf(f))}</div>`}
         <div class="rp-sub2">${RPD.opening === f.id ? 'Opening…' : facts}</div>
         ${heard.length ? `<div class="rp-sub2">Heard by ${esc(andList(heard))}</div>` : ''}</div>
-      <span class="rp-go">${ICON.play}</span></div>`;
+      ${all == null || on ? `<span class="rp-go">${ICON.play}</span>` : ''}</div>`;
   }
   function heardAt(t) { const day = dayOf(t), l = dayLabel(day).split(' · ')[0]; return `${l === 'Today' || l === 'Yesterday' ? l.toLowerCase() : l}, ${clock(t)}`; }
   function pastDroneRow(x) {
     const c = CMAP[x.f.droneId];
     return `<div class="row rp-row rp-drone" data-kind="past-drone" data-id="${esc(x.k)}" style="--dc:${PAL[c == null ? 0 : c]}">
-      <div class="r-icon">${iconSvg(famOf(x.f))}</div>
+      <div class="r-icon">${iconSvg(iconOf(x.f))}</div>
       <div class="r-main"><div class="r-title"><span>${esc(nameOf(x.f))}</span><span class="rp-len">${x.n} flight${x.n === 1 ? '' : 's'}</span></div>
         ${named(x.f) ? `<div class="rp-sub">${esc(modelOf(x.f))}</div>` : ''}
         <div class="rp-sub2">Last heard ${heardAt(x.f.t1)}</div></div>
@@ -3542,7 +3672,9 @@
       `<div class="seg past-days" role="radiogroup" aria-label="How far back">${PAST_DAYS.map(([n, w]) => `<button data-past="${n}" role="radio" aria-checked="${n === days}"${n === days ? ' class="on"' : ''}>${w}</button>`).join('')}</div>` +
       (who.length < 2 && !RPF.by ? '' : who.length > 6   // one pick list instead of a wall of buttons
         ? `<select class="past-who" data-past-who aria-label="Heard by">${[['', 'All drone detectors']].concat(who).map(([k, w]) => `<option value="${esc(k)}"${k === RPF.by ? ' selected' : ''}>${esc(w)}</option>`).join('')}</select>`
-        : `<div class="past-by" role="radiogroup" aria-label="Heard by">${[['', 'All']].concat(who).map(([k, w]) => `<button data-past-by="${esc(k)}" role="radio" aria-checked="${k === RPF.by}"${k === RPF.by ? ' class="on"' : ''}>${esc(w)}</button>`).join('')}</div>`);
+        : `<div class="past-by" role="radiogroup" aria-label="Heard by">${[['', 'All']].concat(who).map(([k, w]) => `<button data-past-by="${esc(k)}" role="radio" aria-checked="${k === RPF.by}"${k === RPF.by ? ' class="on"' : ''}>${esc(w)}</button>`).join('')}</div>`) +
+      (RPF.drone && (ALL.on || pastItems().length) ? `<label class="set past-all"><div><div class="set-name">Show all flights on map</div>${ALL.on ? `<div class="set-sub">Tap a flight to see it on the map. Tap it again to replay it.</div>
+        <div class="set-sub pa-key"><span class="rp-dot"></span>Start<span class="rp-dot none"></span>End</div>` : ''}</div><input type="checkbox" data-past-all${ALL.on ? ' checked' : ''}><span class="sw"></span></label>` : '');
   }
   function rpList() {
     if (S.view !== 'flights') return;
@@ -3552,8 +3684,10 @@
     const drones = RPF.tab === 'drones' && !RPF.drone;
     const c = RPD.cloud.get(pastKey()), from = pastFrom(), rows = new Map(), add = (day, t, html) => { if (!rows.has(day)) rows.set(day, []); rows.get(day).push([t, html]); };
     let h = [RPD.err, c && c.err].filter(Boolean).map(x => `<div class="rp-note">${esc(x)}</div>`).join('');
+    if (ALL.err && !(c && c.err)) h += `<div class="rp-note">${esc(ALL.err)}</div><div class="set-buttons"><button class="btn" data-act="allpaths">Try again</button></div>`;
     if (!RPD.days) return put(box, h + '<div class="rp-note">Looking for saved flights…</div>');
     if (drones) h += pastDrones().map(pastDroneRow).join('');
+    else if (ALL.on) allItems().forEach((f, i) => add(f.day, f.t0, rpRow(f, i)));
     else for (const f of pastItems()) add(f.day, f.t0, rpRow(f));
     if (!drones && !RPF.drone) for (const l of (c || { lost: [] }).lost) if (l.at / 1000 >= from) add(dayOf(l.at / 1000), l.at / 1000, `<div class="rp-note">Some flights heard by ${esc(l.by.name)} were lost here: its storage was full.</div>`);
     const unread = RPD.days.filter(x => inPast(x.day) && x.day !== 'demo' && (!x.flights || x.loading)), reading = unread.some(x => x.loading);
@@ -3575,7 +3709,7 @@
     if (busy) h += `<div class="rp-note">Looking for ${drones ? 'drones' : 'flights'} in your account…</div>`;
     else if (!some && !(drones || RPF.drone ? reading : false) && (A || cloudOn())) {
       const none = !RPD.days.some(x => x.day !== 'demo') && !(c && c.flights.length) && !RPF.by && !RPF.drone && (!pastDays() || !(c && c.next));
-      h += `<div class="rp-note">${none ? 'No saved flights yet. Flights show up here once the receiver has heard a drone.'
+      h += `<div class="rp-note">${none ? 'No saved flights yet. Flights show up here once your drone detector has heard a drone.'
         : `No ${drones ? 'drones' : 'flights'}${RPF.drone ? ' of this drone' : ''}${RPF.by ? ` heard by ${esc(heardName(RPF.by))}` : ''}${pastDays() ? ` in the last ${pastDays()} days. Pick a longer time above to look further back.` : ' yet.'}`}</div>`;
     }
     if (!busy && c && (c.err || c.next && c.next / 1000 >= from)) h += `<div class="set-buttons"><button class="btn" data-act="pastmore">${c.err ? 'Try again' : drones ? 'Look further back' : 'Show older flights'}</button></div>`;
@@ -3627,6 +3761,7 @@
     smoothCache.delete('rp-ghost');
     map.getSource('rpghost').setData(sp ? { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: sp.coords } } : EMPTY);
     S.kind = 'drone'; S.sel = S.rp.id; S.follow = false; S.view = '';
+    allDraw();   // out of the way of the replay
     if (spotPop) { spotPop.remove(); spotPop = null; }
     inner.scrollTop = 0;
     rpRender(true);
@@ -3652,6 +3787,7 @@
     else if (fr.kind === 'drone' && S.st.drones.some(x => x.id === fr.sel)) { S.kind = 'drone'; S.sel = fr.sel; }
     else { S.kind = null; S.sel = null; }
     renderStatus(); renderSheet(); renderMap();
+    if (ALL.on) { Object.assign(ALL, { moved: false, box: '' }); setSheet('half'); allDraw(); allScroll(); }
     if (S.mode3d) setCam(camTarget() ? 'orbit' : 'free', true);
     if (fr.back) fr.back();   // it came from another screen (detectors.js)
   }
@@ -3734,14 +3870,14 @@
   });
   const endScrub = e => { if (S.rp && e.target.classList && e.target.classList.contains('rp-range')) { S.rp.scrub = false; S.rp.wall = performance.now(); } };
   inner.addEventListener('change', endScrub);
-  inner.addEventListener('change', e => { if (e.target.matches('[data-past-who]')) { pastPick({ by: e.target.value }); haptic(); } });
+  inner.addEventListener('change', e => { if (e.target.matches('[data-past-who]')) { pastPick({ by: e.target.value }); haptic(); } else if (e.target.matches('[data-past-all]')) { haptic(); allSet(e.target.checked); } });
   inner.addEventListener('pointerup', endScrub, true);
   inner.addEventListener('touchend', endScrub, true);
   // detectors.js opens the list for one drone detector; cloud.js empties it on signing out
-  window.RIDpast = { open: openFlights, forget() { RPD.cloud = new Map(); RPF.by = ''; RPF.back = null; pastDirty(); } };
-  RIDnames.onChange(() => { if (!S.st) return; renderSheet(); if (S.mapReady) renderMap(); });
+  window.RIDpast = { open: openFlights, forget() { allOff(); RPD.cloud = new Map(); RPF.by = ''; RPF.back = null; pastDirty(); } };
+  RIDnames.onChange(() => { if (!S.st) return; allBar(); renderSheet(); if (S.mapReady) renderMap(); });
   // detectors.js makes flights from the cloud with these; parse, stop and state are for debugging over USB
-  window.RIDrp = { parse: parseFlights, start: (f, from) => startReplay(f, from), stop: () => stopReplay(), state: () => S.rp, flight: mkFlight, model: modelOf, icon: d => iconSvg(famOf(d)) };
+  window.RIDrp = { parse: parseFlights, start: (f, from) => startReplay(f, from), stop: () => stopReplay(), state: () => S.rp, flight: mkFlight, model: modelOf, icon: d => iconSvg(iconOf(d)) };
 
   function openWanted() {
     if (S.want && Date.now() > S.want.until) S.want = null;
@@ -3793,7 +3929,9 @@
     },
     setKeyboard(h) { keyboard = h; fitKeyboard(); },   // Android: how much of the screen its keyboard covers, 0 when it is away
     /** A tapped alert. The drone may not be here yet: the app has just opened, or only the cloud heard it. */
-    select(id) { if (S.rp) stopReplay(true); S.want = { id: id.toUpperCase(), until: Date.now() + 60000 }; openWanted(); },
+    /** Tapped news of a drone detector: its page. */
+    detector(serial) { if (window.RIDmine) { haptic(); syncSettings(); setBody.scrollTop = 0; RIDmine.show(serial); } },
+    select(id) { if (S.rp) stopReplay(true); allOff(); S.want = { id: id.toUpperCase(), until: Date.now() + 60000 }; openWanted(); },
     back() {
       if (window.RIDmine && RIDmine.closeWifi()) return true;
       if (!modal.classList.contains('hidden')) { if (setPage !== 'main') setBack(); else modal.classList.add('hidden'); return true; }

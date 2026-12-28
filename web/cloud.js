@@ -115,20 +115,27 @@
 
   // ------------------------------------------------------------------ alerts to this phone, also with the app closed (alert-18)
   /** The cloud is told where this phone can be reached: at every start, once a day, and when the address or a switched-off
-      drone detector changes. An older phone app, and a computer, have no address. */
+      drone detector changes. An older phone app, and a computer, have no address. An iPhone has a second one, for the drone icon
+      (alert-15), and is told where the cloud is, for what it says about that icon with these screens closed. */
   const phone = (function () {
     let on = false, sent = { what: '', at: 0, wait: 0 };
-    const call = f => { try { return A && A[f] ? A[f]() : ''; } catch (e) { return ''; } };
+    const NEWS = 'rid.newsOff', news = () => { try { return !localStorage.getItem(NEWS); } catch (e) { return true; } };   // alert-25: on, until it is switched off here
+    const ios = !!A && A.platform === 'ios';
+    const call = (f, ...a) => { try { return A && A[f] ? A[f](...a) : ''; } catch (e) { return ''; } };
     return {
       tell() {
-        if (!on) { on = true; call('pushOn'); }
-        const address = call('pushAddress');
+        if (!on) { on = true; call('pushOn', ...(ios ? [cfg.api] : [])); }
+        const address = call('pushAddress'), icon = call('iconStart');
         if (!address) return;
-        const it = { kind: A.platform === 'ios' ? 'iphone' : 'android', address, off: RIDlive.list().filter(s => /^[A-Z0-9-]{4,14}$/i.test(s)) }, what = JSON.stringify(it);
+        const it = { kind: ios ? 'iphone' : 'android', address, ...(icon && { icon }), detectorNews: news(), off: RIDlive.list().filter(s => /^[A-Z0-9-]{4,14}$/i.test(s)) }, what = JSON.stringify(it);
         if (what === sent.what && Date.now() - sent.at < sent.wait) return;
         const now = sent = { what, at: Date.now(), wait: 600000 };   // no answer: again in 10 minutes
-        tell('phones.set', it).then(() => { now.wait = 86400000; }).catch(() => { });
+        let used = [];   // how the app did here on its last days: sent along, never a reason to send
+        try { used = JSON.parse(call('usage') || '[]'); } catch (e) { }
+        tell('phones.set', { ...it, used }).then(() => { now.wait = 86400000; }).catch(() => { });
       },
+      news,
+      setNews(yes) { try { if (yes) localStorage.removeItem(NEWS); else localStorage.setItem(NEWS, '1'); } catch (e) { } if (acct) this.tell(); },
       /** Signing out. With no signal the phone gives up its address on its own, and the cloud learns of that at the next alert. */
       leave() { const address = call('pushAddress'); if (address) tell('phones.remove', { address }).catch(() => { }); },
       off() { on = false; sent = { what: '', at: 0, wait: 0 }; call('pushOff'); },
@@ -252,14 +259,20 @@
   };
   const words = e => WORDS[e.type] || (e instanceof Refused ? 'Sign-in isn’t working right now. Try again later.' : 'No connection. Signing in needs data.');
 
+  /** One switch for all the drone detectors in the account (manage-15), for who may change them. */
+  const whereHtml = err => plan !== 'yes' || !me || typeof me.positionAuto !== 'boolean' || !canChange() ? '' : `<label class="set"><div><div class="set-name">Location updates</div><div class="set-sub">Your drone detectors send where they are by themselves, also with no app open. Only the newest place is kept. Off: only while someone in the account has the app open.</div>${err}</div><input type="checkbox" data-acct-where${me.positionAuto ? ' checked' : ''}${ui.busy ? ' disabled' : ''}><span class="sw"></span></label>`;
+
+  const newsOn = document.getElementById('news-on');
+  newsOn.addEventListener('change', () => { phone.setNews(newsOn.checked); RIDset.haptic(); });
   function render() {
+    document.getElementById('row-news').classList.toggle('hidden', !acct || !A); newsOn.checked = phone.news();
     const off = ui.busy ? ' disabled' : '', err = ui.err ? `<div class="set-sub" role="alert" style="margin-top:8px;color:var(--bad,#ef4444)">${esc(ui.err)}</div>` : ui.ok ? `<div class="hh-ok" role="status">${esc(ui.ok)}</div>` : '';
     document.getElementById('acct-name').textContent = acct ? acct.email : 'Sign in';
     document.getElementById('acct-sub').textContent = acct ? (me && (me.invites || []).length ? 'You have been added to an account' : 'Signed in') : 'See your drone detectors anywhere';
     if (acct) {
       card.innerHTML = `<div class="set-key"><div class="set-name">${esc(acct.email)}</div><div class="set-sub">${
         plan === 'no' ? 'Signed in' : 'The map also shows what your drone detectors hear, wherever they are.'
-      }</div><div class="set-buttons"><button class="btn" data-acct="out">Sign out</button></div></div>`;
+      }</div><div class="set-buttons"><button class="btn" data-acct="out">Sign out</button></div></div>${whereHtml(err)}`;
     } else if (ui.step === 'email') {
       card.innerHTML = `<form class="set-key"><div class="set-name">Sign in</div><div class="set-sub">See what your drone detectors hear from anywhere. We email you a code, so there is no password.</div>
         <input name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" placeholder="Email address" aria-label="Email address" value="${esc(ui.email)}" required>${err}
@@ -290,6 +303,15 @@
         if (!me || !(me.invites || []).length) then();   // someone has added them: that question comes first, on this page
       });
     }
+  });
+  card.addEventListener('change', async e => {
+    if (!e.target.closest('[data-acct-where]') || !me || ui.busy) return;
+    const mine = seq, on = e.target.checked;
+    ui.busy = true; ui.err = ''; me.positionAuto = on; render();
+    try { await tell('account.positionAuto', { on }); if (mine === seq && me) me.positionAuto = on; }
+    catch (x) {
+      if (mine === seq && me) { me.positionAuto = !on; due = true; ui.err = !x.type ? 'No connection. This needs data.' : x.type === 'UNAUTHORIZED' ? 'Only an owner or admin of this account can do that.' : 'That didn’t work just now. Try again later.'; }
+    } finally { ui.busy = false; render(); }
   });
   card.addEventListener('click', e => {
     const b = e.target.closest('[data-acct]');

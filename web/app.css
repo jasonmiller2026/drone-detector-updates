@@ -328,6 +328,21 @@ textarea:focus { border-color: rgba(255, 122, 26, .7); }
 .m-drone.live .dsvg .blade { opacity: .38; }
 .m-drone.stale .dsvg .led { opacity: .25; }
 .m-drone.live .dsvg .led { animation: led 1.4s ease-in-out infinite; }
+/* a model's own picture (drone-pictures.js): the still body, and each propeller an element of its own on top.
+   Its shadow and thin light edge sit on the body only, so nothing is drawn again while the propellers turn */
+.dpic { position: relative; }
+.dpic img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.dpic .rotor { position: absolute; }
+.dpic svg { position: absolute; display: block; overflow: visible; }
+.dpic .led, .dpic .num { inset: 0; width: 100%; height: 100%; }
+.dpic .disc { position: absolute; inset: 0; border: .7px solid var(--acc); border-radius: 50%; opacity: .85; }
+.dpic .disc::before { content: ''; position: absolute; inset: 0; border-radius: 50%; background: var(--acc); opacity: .15; }
+.dpic .low { opacity: .8; }
+.m-drone.live .rotor.r { animation: prop-cw .28s linear infinite; }
+.m-drone.live .rotor.l { animation: prop-ccw .28s linear infinite; }
+.m-drone.model3d .rotor { animation: none; }
+.m-drone:not(.stale) .dwrap:has(.dpic) { filter: none; }
+.m-drone:not(.stale) .dpic .body { filter: drop-shadow(0 0 .7px #fff) drop-shadow(0 0 .7px #fff) drop-shadow(0 4px 6px rgba(0, 0, 0, .55)); }
 @keyframes prop-cw { to { transform: rotate(360deg); } }
 @keyframes prop-ccw { to { transform: rotate(-360deg); } }
 @keyframes led { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
@@ -607,6 +622,7 @@ html, body { font-family: Inter, system-ui, -apple-system, Roboto, sans-serif; f
 [data-theme="light"] .radio { border-color: rgba(15,23,42,.3); }
 [data-theme="light"] .grab span { background: rgba(15,23,42,.25); box-shadow: none; }
 [data-theme="light"] .bars i { background: rgba(15,23,42,.16); }
+.asleep .radar::after { display: none; }   /* no detector to hear drones with: nothing sweeps */
 [data-theme="light"] .radar { background: radial-gradient(circle, rgba(110,150,20,.25) 0 2px, transparent 3px), repeating-radial-gradient(circle, rgba(15,23,42,.10) 0 1px, transparent 1px 13px); }
 [data-theme="light"] .sub.up { color: #4d7a00; } [data-theme="light"] .sub.down { color: #b91c1c; }
 [data-theme="light"] .pill.lost { color: #334155; background: rgba(100,116,139,.18); }
@@ -868,8 +884,27 @@ html, body { font-family: Inter, system-ui, -apple-system, Roboto, sans-serif; f
 .off-note { display: block; width: 100%; min-height: 38px; margin: 0 0 10px; padding: 0 12px; border-radius: 14px; text-align: left; font-size: 13px; color: var(--text); background: rgba(255, 255, 255, .06); }
 .off-note span { float: right; font-weight: 700; color: var(--brand-hi); }
 [data-theme="light"] .off-note { background: rgba(15,23,42,.05); }
+.off-note.bell { display: flex; align-items: center; gap: 9px; min-height: 44px; font-size: 14px; background: rgba(245,165,36,.16); }
+.off-note.bell.hidden { display: none; }
+.off-note.bell svg { flex: none; width: 19px; height: 19px; color: var(--warn); } .off-note.bell b { flex: 1; font-weight: 600; }
 [data-theme="light"] .off-note span { color: var(--brand); }
 .rp-note { color: var(--muted); font-size: 13px; line-height: 1.5; padding: 6px 4px 10px; }
+/* "Show all flights on map": the switch, the dot in each row (its line's color), the picked row and the bar on the map */
+.past-all { margin-top: 8px; padding: 10px 2px 4px; border-top: 1px solid var(--line); border-bottom: 0; }
+.rp-dot { flex: none; width: 16px; height: 16px; margin: 0 6px 0 4px; border-radius: 50%; background: var(--dc); box-shadow: 0 0 0 1.5px rgba(5, 8, 12, .55); }
+.rp-dot.none { background: none; box-shadow: inset 0 0 0 3px var(--dc, var(--muted)); }
+.rp-row .rp-dot.none { opacity: .35; }
+.pa-key { display: flex; align-items: center; margin-top: 5px; --dc: currentColor; }
+.pa-key .rp-dot { width: 10px; height: 10px; margin: 0 6px 0 0; box-shadow: none; } .pa-key .rp-dot.none { margin-left: 14px; box-shadow: inset 0 0 0 2px var(--dc); }
+.rp-row.picked { box-shadow: inset 0 0 0 2px #fff; }
+[data-theme="light"] .rp-row.picked { box-shadow: inset 0 0 0 2px #0f172a; }
+.all-bar { position: absolute; z-index: 9; left: 12px; top: calc(var(--safe-top) + 76px); max-width: calc(100% - 96px); display: flex; align-items: center; border-radius: 20px; }
+.all-bar.glass { background: rgba(12, 15, 22, .88); }
+.wind:not(.hidden) ~ .all-bar { top: calc(var(--safe-top) + 132px); } .net-chip:not(.hidden) ~ .all-bar { top: calc(var(--safe-top) + 174px); }
+.all-bar button { min-height: 40px; color: var(--text); font-size: 13.5px; font-weight: 650; }
+#all-text { min-width: 0; padding: 0 2px 0 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#all-x { flex: none; width: 42px; display: grid; place-items: center; } #all-x svg { width: 17px; height: 17px; }
+[data-theme="light"] .all-bar.glass { background: rgba(255, 255, 255, .92); }
 
 /* 3D (2026-11-11): the detailed drone icon floats at the drone's height, tilted with the map (the block model is gone) */
 .m-drone.flat .dwrap { display: block; transition: none; transform-origin: 50% 50%; filter: drop-shadow(0 10px 8px rgba(0, 0, 0, .55)); }
@@ -926,13 +961,14 @@ body.is-3d #controls .c3d { display: grid; }
 /* v0.2.18: maps with no signal */
 .net-chip { position: absolute; z-index: 9; left: 12px; top: calc(var(--safe-top) + 132px); max-width: calc(100% - 96px); border-radius: 14px; padding: 7px 12px;
   font-size: 13px; font-weight: 650; color: #fbbf24; }
+.net-chip.glass { background: rgba(12, 15, 22, .88); }   /* nearly solid: it has to read over any map */
 .needs-data { display: inline-block; margin-left: 4px; padding: 1px 6px; border-radius: 6px; font-size: 10.5px; font-weight: 700; letter-spacing: .02em;
   color: var(--muted); background: rgba(255,255,255,.08); text-transform: none; vertical-align: 1px; }
 .area-row { padding: 12px 2px; border-bottom: 1px solid var(--line); }
 .area-row:last-child { border-bottom: 0; }
 .area-row .set-buttons { margin: 8px 0 0; }
 .area-row .btn { height: 38px; font-size: 13.5px; }
-[data-theme="light"] .net-chip { color: #b45309; }
+[data-theme="light"] .net-chip { color: #b45309; } [data-theme="light"] .net-chip.glass { background: rgba(255, 255, 255, .92); }
 [data-theme="light"] .needs-data { background: rgba(15,23,42,.06); }
 
 /* v0.2.18: the handheld's Wi-Fi screen (spec join-a-wi-fi-network.md) */
@@ -1051,3 +1087,5 @@ svg.signal { width: 16px; height: 16px; vertical-align: -3px; color: var(--text)
 .dd-meters { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; } .dd-how svg:last-child { margin-right: 0; }
 .dd-meters span { white-space: nowrap; font-variant-numeric: tabular-nums; }
 @media (max-width: 399px) { #st-text { font-size: 12px; } }
+#row-usb, #row-alerts { cursor: default; }
+#row-usb .btn, #row-alerts .btn { flex: none; height: 38px; padding: 0 14px; font-size: 13.5px; }

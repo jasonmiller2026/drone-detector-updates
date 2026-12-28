@@ -1,5 +1,5 @@
 /* Has this drone landed, and when? Worked out from its own height and position, because the detector doesn't pass on
-   the drone's own "on the ground" flag. The same rule is in DroneStore.kt and DroneStore.swift: change all three.
+   the drone's own "on the ground" flag. The same rule is in DroneStore.kt and DroneStore.swift: change all four, the cloud's (cloud/src/landing.ts) among them.
 
    A flight is 10 s or more at 5 ft or higher above takeoff, as in Past flights. After one, the drone is down once it holds still:
    10 s within 5 ft of its takeoff height, or 60 s anywhere below 10 ft (landed on a slope). It is up again as soon as it climbs 5 ft

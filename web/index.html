@@ -71,6 +71,7 @@
   <div class="wind-more hidden" id="wind-more"></div>
 </div>
 
+<div id="all-bar" class="all-bar glass hidden"><button id="all-text"></button><button id="all-x" aria-label="Take the flights off the map"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button></div>
 <div id="toast" class="toast glass hidden"></div>
 
 <div id="banner" class="banner glass hidden">
@@ -124,10 +125,12 @@
       </section>
       <section class="set-card grp"><h3 class="grp-h"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6.500" y="2.500" width="11" height="19" rx="2.800"/><path d="M11 18.300h2"/></svg>App</h3>
         <button class="set go" data-go="look"><div><div class="set-name">Appearance</div><div class="set-sub">Dark or light panels, and the glass</div></div><svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-        <label class="set"><div><div class="set-name">Alert sound</div><div class="set-sub">Sound and buzz for new drones</div></div><input type="checkbox" data-set="alertSound"><span class="sw"></span></label>
+        <div class="set and hidden" id="row-alerts"><div><div class="set-name">Drone alerts are off</div><div class="set-sub">This phone’s settings keep the app from sending them.</div></div><button class="btn primary" id="btn-alerts">Turn on</button></div>
+        <label class="set" id="row-sound"><div><div class="set-name">Alert sound</div><div class="set-sub">Sound and buzz with each alert</div></div><input type="checkbox" data-set="alertSound"><span class="sw"></span></label>
+        <label class="set hidden" id="row-news"><div><div class="set-name">Drone detector alerts</div><div class="set-sub">When one goes offline or its battery is low</div></div><input type="checkbox" id="news-on"><span class="sw"></span></label>
         <label class="set"><div><div class="set-name">Keep screen on</div><div class="set-sub">For the dash mount</div></div><input type="checkbox" data-set="keepScreenOn"><span class="sw"></span></label>
         <label class="set hidden" id="set-island"><div><div class="set-name">Dynamic Island icon</div><div class="set-sub">Also shows on the Lock Screen</div></div><input type="checkbox" data-set="island"><span class="sw"></span></label>
-        <button class="set go" id="row-receiver" data-go="receiver"><div><div class="set-name">Receiver</div><div class="set-sub"><span class="and">USB receiver and phone radios</span><span class="ios hidden">This iPhone’s own Bluetooth</span></div></div><svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="set and" id="row-usb"><div><div class="set-name">USB-C cable</div><div class="set-sub" id="usb-sub">Reads your drone detector without Bluetooth.</div></div><button class="btn" id="btn-reconnect">Reconnect</button></div>
         <button class="set go" data-go="updates"><div><div class="set-name">App updates</div><div class="set-sub" id="upd-row">Checks for updates every 2 minutes</div></div><svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <div class="set-buttons hidden" id="upd-ready"><button class="btn primary" id="btn-upd-install">Install update</button></div>
       </section>
@@ -149,14 +152,6 @@
     <div class="set-page hidden" data-page="add" data-title="Add drone detector"><div id="add-pair"></div><div id="add-code"></div></div>
     <div class="set-page hidden" data-page="hh" data-title="Drone detector">
       <div id="hh-top"></div><div id="hh-settings"></div><div id="hh-more"></div><div id="hh-account"></div><div id="hh-delete"></div>
-    </div>
-    <div class="set-page hidden" data-page="receiver" data-title="Receiver">
-      <div class="set-card">
-        <label class="set" id="set-phone"><div><div class="set-name"><span class="and">Phone's own radios</span><span class="ios hidden">This iPhone’s own Bluetooth</span></div><div class="set-sub"><span class="and">Also hear drones close by with the phone's own Bluetooth and Wi-Fi. Short range only. DJI drones need a scanner: the phone can't pick up their Wi-Fi Remote ID.</span><span class="ios hidden">Also hear drones close by with the iPhone itself. Short range, only drones that send Bluetooth 4 Remote ID, and only while the app is open on screen.</span><span id="phone-caps"></span></div></div><input type="checkbox" data-set="phone"><span class="sw"></span></label>
-        <label class="set" id="set-rider"><div><div class="set-name">Dronetag RIDER</div><div class="set-sub">Also show the drones a RIDER hears, over Bluetooth. Turning it off forgets the RIDER.</div></div><input type="checkbox" data-set="rider"><span class="sw"></span></label>
-        <div class="set-key ios hidden"><div class="set-name">What an iPhone can’t hear</div><div class="set-sub">Remote ID over Wi-Fi, which DJI drones use, or over Bluetooth long range. An iPhone can’t read a USB receiver either. Your drone detector hears these drones and sends them to the app.</div></div>
-        <div class="set-key and"><div class="set-name">USB receiver</div><div class="set-sub">If it stops, this tries it again at once.</div><div class="set-buttons"><button class="btn" id="btn-reconnect">Reconnect receiver</button></div></div>
-      </div>
     </div>
     <div class="set-page hidden" data-page="map" data-title="Shown on the map">
       <div class="set-card">
@@ -250,6 +245,8 @@
 <script src="google.js"></script>
 <script src="landing.js"></script>
 <script src="names.js"></script>
+<script src="drones/rotors.js"></script>
+<script src="drone-pictures.js"></script>
 <script src="app.js"></script>
 <script src="detectors.js"></script>
 <script src="people.js"></script>
