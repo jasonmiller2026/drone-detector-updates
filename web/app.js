@@ -61,7 +61,7 @@
   const CMAP = {};
   let cNext = 0;
   // every flight of one drone on the map at once (allSet and on, by "Past flights"): the newest flights have a colour each and full strength
-  const ALL = { on: false, pick: '', busy: false, err: '', moved: false, box: '', turn: 0 };
+  const ALL = { on: false, pick: '', busy: false, err: '', moved: false, box: '', turn: 0, flown: [] };
   const ALL_COL = ['#22d3ee', '#f97316', '#ec4899', '#a3e635', '#facc15', '#c084fc', '#ef4444', '#3b82f6', '#d6a06c'];
   function assignColors(drones) {
     for (const d of [...drones].sort((a, b) => a.firstSeen - b.firstSeen)) if (CMAP[d.id] == null) CMAP[d.id] = cNext++ % PAL.length;
@@ -113,6 +113,8 @@
     fit: '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     hist: '<svg viewBox="0 0 24 24"><path d="M4.6 12.4A7.5 7.5 0 1 0 6.8 6.6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path d="M5.6 3.6v3.8h3.8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 8v4.4l2.9 1.8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     play: '<svg viewBox="0 0 24 24"><path d="M8 5.2v13.6L19 12z" fill="currentColor"/></svg>',
+    pdf: '<svg viewBox="0 0 24 24"><path d="M12 14.5V3.6M7.8 7.4 12 3.2l4.2 4.2M6 11v8a1.5 1.5 0 0 0 1.5 1.5h9A1.5 1.5 0 0 0 18 19v-8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    check: '<svg viewBox="0 0 24 24"><path d="M6 12.6l4 4 8-9" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     pen: '<svg viewBox="0 0 24 24"><path d="M4.5 19.5l.9-3.9L16.2 4.8a1.9 1.9 0 0 1 2.7 0l.3.3a1.9 1.9 0 0 1 0 2.7L8.4 18.6z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></svg>',
     pause: '<svg viewBox="0 0 24 24"><path d="M6.8 5h3.7v14H6.8zM13.5 5h3.7v14h-3.7z" fill="currentColor"/></svg>',
   };
@@ -322,9 +324,9 @@
   window.RIDmap = map;   // for debugging over USB (chrome://inspect)
   window.RIDgm = GM;
   GM.attach(map);
-  // property lines and owner names (parcels.js); pip and toast are function declarations further down
-  const PARCELS = window.RIDparcels({ map, store, esc, log, toast, haptic, pip });
-  window.RIDland = PARCELS;   // for checking over USB
+  // property lines and owner names (parcels.js); toast is a function declaration further down
+  const PARCELS = window.RIDparcels({ map, store, esc, log, toast, haptic });
+  window.RIDland = PARCELS;   // cloud.js gives it the way to our cloud
   const EMPTY = { type: 'FeatureCollection', features: [] };
   const fc = features => ({ type: 'FeatureCollection', features });
 
@@ -335,6 +337,7 @@
     ['sua', 'nofly', 'stadium', 'laanc', 'topilot', 'reach', 'meacc', 'airtrails', 'trailold', 'links', 'shadow', 'stalk', 'trail3d', 'drone3d', 'airspace', 'airports', 'allfl', 'rpghost'].forEach(id => src(id));
     src('trail', { lineMetrics: true });
     PARCELS.layers();   // property lines and owner names (parcels.js), under everything else
+    RIDareas.layers();
     addAviationLayers();
     map.addLayer({ id: 'reach', type: 'line', source: 'reach', paint: { 'line-color': '#4ade80', 'line-width': 1.6, 'line-opacity': ['case', ['get', 'on'], 0.85, 0.4] } });   // how far a drone detector hears
     map.addLayer({ id: 'meacc', type: 'fill', source: 'meacc', paint: { 'fill-color': '#3b82f6', 'fill-opacity': 0.13 } });
@@ -390,8 +393,10 @@
         'fill-extrusion-opacity': id === 'stalk' ? 0.45 : 0.95, 'fill-extrusion-vertical-gradient': false,
       } });
     }
-    try { map.addLayer(PATH3D); } catch (e) { log('JS', 'path3d layer: ' + e); }
+    try { map.addLayer(PATHS3D); map.addLayer(PATH3D); } catch (e) { log('JS', 'path3d layer: ' + e); }
+    map.on('sourcedata', e => { if (e.sourceId === 'dem' && e.tile) ALL.key3d = ''; });   // finer ground: the paths over it move with it
     try { map.addLayer(DRONES3D); } catch (e) { log('JS', 'drones3d layer: ' + e); }
+    RIDareas.topLayers();
     S.mapReady = true;
     const attr = document.querySelector('.maplibregl-ctrl-attrib');
     if (attr) attr.classList.remove('maplibregl-compact-show');
@@ -402,7 +407,7 @@
     if (S.st) renderMap();
   });
   map.on('click', e => {
-    if (allTap(e.point)) return;
+    if (RIDareas.tap(e) || allTap(e.point)) return;
     const lay = ids => ids.filter(id => map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
     const ap = map.queryRenderedFeatures(e.point, { layers: lay(['ap-dot', 'hp-dot']) });
     if (ap.length) { S.apt = ap[0].properties; S.aptLL = ap[0].geometry.coordinates; select('apt', S.apt.code || S.apt.IDENT, false); return; }
@@ -520,6 +525,7 @@
   }
 
   function pad() {
+    if (RIDareas.drawing()) return { top: S.safeTop + 60, bottom: $('#draw-bar').offsetHeight + cardLow() + 40, left: 44, right: 80 };
     const vis = Math.max(56, sheet.offsetHeight - stops()[S.sheet]) + cardLow();   // where the sheet is going, not mid-slide
     const all = ALL.on && !S.rp;   // all flights: between its bar and the half-open list, where there is little room
     return { top: all ? $('#all-bar').getBoundingClientRect().bottom + 14 : S.safeTop + 90, bottom: Math.min(vis + (all ? 20 : 56), window.innerHeight * 0.66), left: 44, right: 80 };
@@ -632,7 +638,7 @@
     onAdd(m, gl) {
       const vs = `
         uniform mat4 u_matrix; uniform vec2 u_half; uniform float u_width; uniform float u_zoff;
-        attribute vec3 a_pos; attribute vec3 a_prev; attribute vec3 a_next; attribute float a_side; attribute float a_t; attribute vec3 a_col;
+        attribute vec3 a_pos; attribute vec3 a_prev; attribute vec3 a_next; attribute float a_side; attribute float a_t; attribute vec3 a_col; attribute float a_w;
         varying float v_side; varying float v_t; varying vec3 v_col;
         vec2 scr(vec4 c) { return c.xy / c.w * u_half; }
         void main() {
@@ -645,7 +651,7 @@
           vec2 dir = d1 + d2; dir = length(dir) < 1e-4 ? d1 : normalize(dir);
           vec2 nrm = vec2(-dir.y, dir.x);
           float miter = 1.0 / max(dot(nrm, vec2(-d1.y, d1.x)), 0.6);
-          vec2 off = nrm * a_side * u_width * 0.5 * miter;
+          vec2 off = nrm * a_side * u_width * a_w * 0.5 * miter;
           gl_Position = c + vec4(off / u_half * c.w, 0.0, 0.0);
           v_side = a_side; v_t = a_t; v_col = a_col;
         }`;
@@ -664,7 +670,7 @@
       const p = this.prog = gl.createProgram();
       gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p);
       this.loc = {};
-      for (const a of ['a_pos', 'a_prev', 'a_next', 'a_side', 'a_t', 'a_col']) this.loc[a] = gl.getAttribLocation(p, a);
+      for (const a of ['a_pos', 'a_prev', 'a_next', 'a_side', 'a_t', 'a_col', 'a_w']) this.loc[a] = gl.getAttribLocation(p, a);
       for (const u of ['u_matrix', 'u_half', 'u_width', 'u_zoff']) this.loc[u] = gl.getUniformLocation(p, u);
       this.vbo = gl.createBuffer(); this.ibo = gl.createBuffer();
       // the curtain: a see-through wall from the path down to the ground, so height reads at any angle (like Google Earth's
@@ -692,6 +698,7 @@
         this.pending = null;
       }
       const zoff = maplibregl.MercatorCoordinate.fromLngLat(map.getCenter(), map.transform.elevation || 0).z;
+      this.seen = { m: matrix, zoff };   // where a tap looks for a path (allTap)
       if (gl.bindVertexArray) gl.bindVertexArray(null);
       if (this.ccount && S.settings.curtain !== false) {
         const C = this.cloc;
@@ -714,61 +721,68 @@
       gl.uniform1f(L.u_zoff, zoff);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibo);
       const attr = (n, size, off) => { gl.enableVertexAttribArray(L[n]); gl.vertexAttribPointer(L[n], size, gl.FLOAT, false, stride, off * F); };
-      attr('a_pos', 3, 0); attr('a_prev', 3, 3); attr('a_next', 3, 6); attr('a_side', 1, 9); attr('a_t', 1, 10); attr('a_col', 3, 11);
+      attr('a_pos', 3, 0); attr('a_prev', 3, 3); attr('a_next', 3, 6); attr('a_side', 1, 9); attr('a_t', 1, 10); attr('a_col', 3, 11); attr('a_w', 1, 14);
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(false);
       gl.drawElements(gl.TRIANGLES, this.count, gl.UNSIGNED_SHORT, 0);
       gl.depthMask(true);
-      for (const n of ['a_pos', 'a_prev', 'a_next', 'a_side', 'a_t', 'a_col']) gl.disableVertexAttribArray(L[n]);
+      for (const n of ['a_pos', 'a_prev', 'a_next', 'a_side', 'a_t', 'a_col', 'a_w']) gl.disableVertexAttribArray(L[n]);
     },
   };
+  const PATHS3D = { ...PATH3D, id: 'paths3d' };   // the same for all flights of one drone (allDraw3d)
+  const rgb = h => { const n = parseInt(h.slice(1), 16); return [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]; };
+  function ground3d(lon, lat) {   // null: not loaded yet
+    if (GM.on) return 0;
+    let g = null;
+    try { if (map.terrain) g = map.terrain.getElevationForLngLatZoom(maplibregl.LngLat.convert([lon, lat]), map.transform.tileZoom); } catch (e) { }
+    return g == null || g === 0 ? groundAt(lat, lon) : g;
+  }
+  const thinned = (P, max) => { if (P.length <= max) return P; const st = Math.ceil(P.length / max), Q = P.filter((_, i) => i % st === 0); if (Q[Q.length - 1] !== P[P.length - 1]) Q.push(P[P.length - 1]); return Q; };
+  /** A smoothed path in the scene: each corner at its height above takeoff, and the ground under it. g0 where the ground isn't loaded. */
+  function scene3d(r, P, g0, takeoff) {
+    const lows = [], pts = P.map(p => {
+      const lon = r.lon0 + p[0] / r.kx, lat = r.lat0 + p[1] / M_LAT, g = ground3d(lon, lat), gz = g == null ? g0 : g;
+      const mc = maplibregl.MercatorCoordinate.fromLngLat([lon, lat], Math.max(gz + 1, (takeoff != null ? takeoff : gz) + Math.max(0, p[2])));
+      lows.push(maplibregl.MercatorCoordinate.fromLngLat([lon, lat], gz).z);
+      return [mc.x, mc.y, mc.z];
+    });
+    return { pts, lows };
+  }
+  const bufs3d = () => ({ V: [], I: [], CV: [], CI: [] });
+  /** One path with its wall down to the ground. age: how strong the line is at each corner, 0 to 1. False: the buffers are full. */
+  function push3d({ V, I, CV, CI }, { pts, lows }, col, { wall, foot = 0.03, age, w = 1 }) {
+    const n = pts.length, base = V.length / 15, cb = CV.length / 7;
+    if (base + n * 2 > 65000) return false;
+    if (cb + n * 2 < 65000 && wall) for (let i = 0; i < n; i++) {
+      const c = pts[i];
+      CV.push(c[0], c[1], c[2], col[0], col[1], col[2], wall, c[0], c[1], lows[i], col[0], col[1], col[2], foot);
+      if (i < n - 1) { const a = cb + i * 2; CI.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    }
+    for (let i = 0; i < n; i++) {
+      const c = pts[i], pv = pts[Math.max(0, i - 1)], nx = pts[Math.min(n - 1, i + 1)], t = age(i / (n - 1));
+      for (const side of [-1, 1]) V.push(c[0], c[1], c[2], pv[0], pv[1], pv[2], nx[0], nx[1], nx[2], side, t, col[0], col[1], col[2], w);
+      if (i < n - 1) { const a = base + i * 2; I.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    }
+    return true;
+  }
+  function load3d(layer, B) {
+    layer.pending = B && { v: new Float32Array(B.V), i: new Uint16Array(B.I), cv: new Float32Array(B.CV), ci: new Uint16Array(B.CI) };
+    layer.count = B ? B.I.length : 0;
+    if (S.mapReady) map.triggerRepaint();
+  }
   /** Rebuild the GPU path buffers from every drone's smoothed path (called once a second). */
   function updatePath3d() {
     if (!S.mode3d || !map.getLayer('path3d') || !S.st) { PATH3D.count = 0; PATH3D.pending = null; return; }
-    const V = [], I = [], CV = [], CI = [];
-    const groundOf = (lon, lat) => {
-      if (GM.on) return 0;
-      let g = null;
-      try { if (map.terrain) g = map.terrain.getElevationForLngLatZoom(maplibregl.LngLat.convert([lon, lat]), map.transform.tileZoom); } catch (e) { }
-      if (g == null || g === 0) g = groundAt(lat, lon);
-      return g;
-    };
+    const B = bufs3d();
     for (const d of S.st.drones) {
       if (!hasPos(d) || gone(d)) continue;
       const r = smoothPath(d);
       if (!r || r.P.length < 2) continue;
-      let P = r.P;
-      if (P.length > 1500) { const st = Math.ceil(P.length / 1500), Q = []; for (let i = 0; i < P.length; i += st) Q.push(P[i]); if (Q[Q.length - 1] !== P[P.length - 1]) Q.push(P[P.length - 1]); P = Q; }
-      const g0 = groundOf(d.lon, d.lat), tg = GM.on ? 0 : takeoffGround(d);
+      const g0 = ground3d(d.lon, d.lat), live = isLive(d);
       if (g0 == null) continue;   // terrain not loaded yet: wait rather than draw the path at sea level
-      const hexToRgb = h => { const n = parseInt(h.slice(1), 16); return [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]; };
-      const col = isLive(d) ? hexToRgb(dcol(d)) : [0.58, 0.64, 0.72];
-      const lows = [];
-      const pts = P.map(p => {
-        const lon = r.lon0 + p[0] / r.kx, lat = r.lat0 + p[1] / M_LAT, g = groundOf(lon, lat), gz = g == null ? g0 : g;
-        const mc = maplibregl.MercatorCoordinate.fromLngLat([lon, lat], Math.max(gz + 1, (tg != null ? tg : gz) + Math.max(0, p[2])));   // above takeoff
-        lows.push(maplibregl.MercatorCoordinate.fromLngLat([lon, lat], gz).z);
-        return [mc.x, mc.y, mc.z];
-      });
-      const n = pts.length, base = V.length / 15;
-      if (base + n * 2 > 65000) break;
-      const cb = CV.length / 7, ta = isLive(d) ? 0.3 : 0.16;
-      if (cb + n * 2 < 65000) {
-        for (let i = 0; i < n; i++) {
-          const c = pts[i];
-          CV.push(c[0], c[1], c[2], col[0], col[1], col[2], ta, c[0], c[1], lows[i], col[0], col[1], col[2], 0.03);
-          if (i < n - 1) { const a = cb + i * 2; CI.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
-        }
-      }
-      for (let i = 0; i < n; i++) {
-        const c = pts[i], pv = pts[Math.max(0, i - 1)], nx = pts[Math.min(n - 1, i + 1)], t = i / (n - 1);
-        for (const side of [-1, 1]) V.push(c[0], c[1], c[2], pv[0], pv[1], pv[2], nx[0], nx[1], nx[2], side, t, col[0], col[1], col[2], 0);
-        if (i < n - 1) { const a = base + i * 2; I.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
-      }
+      if (!push3d(B, scene3d(r, thinned(r.P, 1500), g0, GM.on ? 0 : takeoffGround(d)), live ? rgb(dcol(d)) : [0.58, 0.64, 0.72], { wall: live ? 0.3 : 0.16, age: t => t })) break;
     }
-    PATH3D.pending = { v: new Float32Array(V), i: new Uint16Array(I), cv: new Float32Array(CV), ci: new Uint16Array(CI) };
-    PATH3D.count = I.length;
-    map.triggerRepaint();
+    load3d(PATH3D, B);
   }
 
   // ---------- real 3D drone models (Jason 2026-11-12: "is there a better way to display the 3d model" ... "Yes, build them").
@@ -1049,7 +1063,7 @@
   function render3d() {
     if (!S.mapReady || !S.st) return;
     const set = (id, f) => { const s = map.getSource(id); if (s) s.setData(fc(f)); };
-    if (!S.mode3d) { ['shadow', 'stalk', 'trail3d', 'drone3d'].forEach(id => set(id, [])); return; }
+    if (!S.mode3d) { ['shadow', 'stalk', 'trail3d', 'drone3d'].forEach(id => set(id, [])); return allDraw3d(); }
     const m = mpp(), s = Math.min(120, Math.max(3, m * 34)), w = Math.min(10, Math.max(0.6, m * 3.2));
     const drones = [], trail = [], stalk = [], shadow = [];
     for (const d of S.st.drones) {
@@ -1062,6 +1076,7 @@
     }
     set('drone3d', drones); set('trail3d', trail); set('stalk', stalk); set('shadow', shadow);
     if (S.settings.trail3d) updatePath3d(); else { PATH3D.count = 0; PATH3D.pending = null; }
+    allDraw3d();
   }
 
   function apply3d() {
@@ -1941,7 +1956,7 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden) S.homeDue = !S.sel && !S.rp; });
   /** With every state: to the opening view when it is due, and along when one is switched on or has moved a mile. */
   function openingView() {
-    if (S.sel || S.want || !window.RIDmine) return;
+    if (S.sel || S.want || !window.RIDmine || RIDareas.drawing()) return;
     const all = RIDmine.places();
     if (S.homeDue) { if (all.length) around(all, OPEN_M, S.fitted ? 900 : 0, true); return; }
     if (!home || !home.auto || !all.length || map.isMoving()) return;
@@ -2406,12 +2421,14 @@
     if (!row) return;
     const k = row.dataset.kind;
     if (k === 'past-drone') return pastDrone(row.dataset.id);
+    if (k === 'pick') return pkTap(row.dataset.id);
     if (k === 'flight') { const f = RPD.byId.get(row.dataset.id); if (f && ALL.on) allPick(f); else if (f) playFlight(f); }
     else if (k === 'day') { const x = (RPD.days || []).find(y => y.day === row.dataset.id); if (x) rpLoadDay(x); }
     else select(k, row.dataset.id, true);
   });
 
   function select(kind, id, fly) {
+    RIDareas.stop();   // only an alert gets here while an area is being drawn
     S.kind = kind; S.sel = id; S.view = ''; S.want = null; S.homeDue = false;
     haptic();
     if (curY() > stops().half + 1) setSheet('half');   // closed or less than half open: open to half
@@ -2424,7 +2441,7 @@
       if (kind === 'ac') { const a = (S.st.aircraft || []).find(x => x.hex === id); if (a) flyTo(a.lat, a.lon, 12); }
     }
   }
-  function deselect() { if (S.rp) return stopReplay(); if (S.kind === 'flights') allOff(); if (S.kind === 'flights' && RPF.drone && RPF.up) return pastUp(); const back = S.kind === 'flights' && RPF.back; RPF.back = null; S.sel = null; S.kind = null; S.follow = false; S.view = ''; renderSheet(); if (S.mapReady) renderMap(); if (S.mode3d) setCam('free', true); if (back) back(); }
+  function deselect() { if (S.rp) return stopReplay(); if (S.kind === 'flights' && PK.on) return pkEnd(); if (S.kind === 'flights') allOff(); if (S.kind === 'flights' && RPF.drone && RPF.up) return pastUp(); const back = S.kind === 'flights' && RPF.back; RPF.back = null; S.sel = null; S.kind = null; S.follow = false; S.view = ''; renderSheet(); if (S.mapReady) renderMap(); if (S.mode3d) setCam('free', true); if (back) back(); }
 
   function selDrone() { return S.kind === 'drone' && S.st ? S.st.drones.find(x => x.id === S.sel) : null; }
   function doAct(a) {
@@ -2434,6 +2451,11 @@
     if (a === 'flights') return openFlights();
     if (a === 'pastmore') return pastCloud();
     if (a === 'allpaths') { ALL.err = ''; return pastDirty(); }
+    if (a === 'areapaths') { AR.err = ''; return pastDirty(); }
+    if (a === 'pk') return pkStart();
+    if (a === 'pk-all') return pkAll();
+    if (a === 'pk-go') return pkMake();
+    if (a === 'pk-stop') { PK.turn++; PK.busy = ''; return pastDirty(); }
     if (a === 'mine' && window.RIDmine) return RIDmine.open();
     if (a === 'alerts' && A && A.allowAlerts) return A.allowAlerts();
     if (a === 'replay' && d) return replayDrone(d);
@@ -2608,7 +2630,7 @@
     if (want !== S.peekH) {
       const first = S.peekH == null; S.peekH = want;
       if (S.sheet === 'peek' && !dragging()) placeSheet(stops().peek);
-      if (first && S.fitted && !S.sel) setTimeout(() => { if (home) around([...home.all.values()], home.m, 0, home.auto); else fitAll(false, false); }, 60);   // first card: re-fit so nothing is under it
+      if (first && S.fitted && !S.sel && !RIDareas.drawing()) setTimeout(() => { if (home) around([...home.all.values()], home.m, 0, home.auto); else fitAll(false, false); }, 60);   // first card: re-fit so nothing is under it
     }
   }
   function renderList() {
@@ -2631,7 +2653,7 @@
     empty.classList.toggle('asleep', !watching);
     setF(inner, 'emptytitle', watching ? 'Listening for Remote ID' : 'Not watching for drones');
     let es = 'Drones show up here the moment your drone detector hears them.';
-    if (!st.demo && !st.detectors && u.state !== 'connected') es = u.state === 'no-permission' ? 'Tap Allow on the USB prompt to read the drone detector.' : own ? own.sky : 'Add your drone detector in Settings.';
+    if (!st.demo && !st.detectors && u.state !== 'connected') es = u.state === 'no-permission' ? 'Tap Allow on the USB prompt to read the drone detector.' : own ? own.sky : 'Tap the top of the screen to add your drone detector.';
     if (!p) es += ' Location is off, so distances are hidden.';
     setF(inner, 'emptysub', esc(es));
     const hero = drones[0] || null, hbox = inner.querySelector('[data-f="hero"]');
@@ -2872,7 +2894,7 @@
     else if (u.state === 'error') { cls = 'bad'; txt = 'USB error'; }
     else if (u.state === 'old-app') { cls = 'warn'; txt = 'Update the app to use this drone detector'; }
     else if (u.state === 'starting') { cls = ''; txt = 'Starting…'; }
-    else { cls = 'bad'; txt = 'Add your drone detector in Settings'; }
+    else { cls = 'bad'; txt = 'Tap to add your drone detector'; }
     // The drone detectors, by Bluetooth or through the cloud (hand-20, words in detectors.js)
     const extra = [], alone = !st.demo && !['connected', 'no-permission', 'error', 'old-app', 'starting'].includes(u.state);
     const dd = !st.detectors && !st.demo && window.RIDmine ? RIDmine.reach() : null;
@@ -2914,8 +2936,8 @@
   // ------------------------------------------------------------------ settings
   const modal = $('#settings');
   $('#btn-settings').addEventListener('click', () => { syncSettings(); modal.classList.remove('hidden'); openSet('main'); if (window.RIDmine) RIDmine.tick(); setBody.scrollTop = 0; haptic(); });
-  // ---------- Settings is a few titled cards; a row opens its own page in the same panel (spec see-26). Back goes to where
-  // it was opened from, and the cards are where the user left them; the X or a swipe down closes the panel from any page.
+  // ---------- The menu: its rows open their own pages in the same panel (spec see-26). Back goes to where a page was opened
+  // from, and the menu is where the user left it; the X or a swipe down closes the panel from any page.
   const setBody = modal.querySelector('.modal-body');
   let setPage = 'main';
   const setFrom = [];   // the pages behind this one, with where each was scrolled to
@@ -2928,7 +2950,7 @@
     for (const p of setBody.querySelectorAll('.set-page')) {
       const on = p.dataset.page === page;
       p.classList.toggle('hidden', !on);
-      if (on) $('#set-title').textContent = p.dataset.title || 'Settings';
+      if (on) $('#set-title').textContent = p.dataset.title;
     }
     $('#set-back').classList.toggle('hidden', page === 'main');
     setPage = page;
@@ -2943,13 +2965,25 @@
     if (r.dataset.go === 'privacy') showPrivacy();
   });
   // "Past flights" is a list over the map, not a page in this panel: its back arrow comes back here
-  $('#row-past').addEventListener('click', () => { modal.classList.add('hidden'); openFlights({ back: () => modal.classList.remove('hidden') }); haptic(); });
+  // The three reports are the same list, opened on all flights, on those over an area, or on the drones (area-9, replay-20)
+  const list = to => { modal.classList.add('hidden'); openFlights({ back: () => modal.classList.remove('hidden'), ...to }); };
+  const report = area => { store.set('pastArea', area); list({ area }); };
+  $('#row-past').addEventListener('click', () => { haptic(); list(); });
+  $('#row-drones').addEventListener('click', () => { haptic(); list({ tab: 'drones' }); });
+  $('#row-area').addEventListener('click', () => {
+    haptic();
+    const last = store.get('pastArea'), a = RIDareas.of(last) ? last : (RIDareas.all()[0] || {}).id;
+    if (a) return report(a);
+    if (!RIDareas.may()) return toast('There are no areas yet. Only an owner or admin of this account can draw one.', 4000);
+    modal.classList.add('hidden');
+    RIDareas.start({ then: id => id ? report(id) : modal.classList.remove('hidden') });
+  });
   // The policy is one file, privacy.html, which is also the public page: its words are shown here in the app's own look
   function showPrivacy() {
     const box = $('#privacy'); if (box.firstChild) return;
     fetch('privacy.html').then(r => r.text()).then(t => {
       box.innerHTML = new DOMParser().parseFromString(t, 'text/html').querySelector('main').innerHTML;
-    }).catch(() => { box.textContent = 'The privacy policy didn’t open. Close Settings and try again.'; });
+    }).catch(() => { box.textContent = 'The privacy policy didn’t open. Go back and try again.'; });
   }
   // a tap on the top card: every drone detector and how it is connected (hand-20)
   if (!new URLSearchParams(location.search).has('live')) $('#brand').addEventListener('click', () => { haptic(); syncSettings(); setBody.scrollTop = 0; if (window.RIDmine) RIDmine.open(); });
@@ -2961,6 +2995,8 @@
     swap(page) { showSet(page, 0); },   // in place of the page that is open: Back skips that one
     back: setBack, title(t) { $('#set-title').textContent = t; },
     hide() { modal.classList.add('hidden'); }, show() { modal.classList.remove('hidden'); },
+    /** A dot on the round button while something in the menu waits for the user. */
+    due(what, on) { S.due = { ...S.due, [what]: !!on }; $('#menu-due').classList.toggle('hidden', !Object.values(S.due).some(Boolean)); },
     home() { S.homeDue = true; },   // a drone detector's location was switched on
   };
   modal.addEventListener('click', e => { if (e.target === modal || e.target.closest('[data-close]')) modal.classList.add('hidden'); });
@@ -3073,7 +3109,7 @@
   function syncSettings() {
     for (const cb of modal.querySelectorAll('[data-set]')) cb.checked = !!S.settings[cb.dataset.set];
     usbRow((S.liveSt || S.st || {}).usb);
-    alertsRow(S.liveSt || S.st);
+    alertsRow(S.liveSt || S.st); RIDalerts.draw();
     if (window.RIDmine) RIDmine.tick();
     try { if (A && A.updateStatus) renderUpdate(JSON.parse(A.updateStatus())); } catch (e) { }
     const v = A ? A.version() : 'browser preview', lp = A ? A.logsPath() : '';
@@ -3103,7 +3139,7 @@
     const j = o && o.job;
     $('#save-area-prog').textContent = j ? `Saving "${j.name}": ${Math.floor(j.done / Math.max(1, j.total) * 100)}% · ${Math.round(j.mb)} MB so far` : '';
     $('#btn-save-area').textContent = j ? 'Cancel saving' : 'Save this area for no signal';
-    // Settings › Saved areas (offline-7)
+    // Settings › Offline maps (offline-7)
     const areas = (o && o.areas) || [];
     $('#row-areas').classList.toggle('hidden', !A || !o);
     const sig = JSON.stringify(areas.map(a => [a.id, a.name, a.complete, a.bytes, a.missing]));
@@ -3114,7 +3150,7 @@
     $('#areas-card').innerHTML = areas.length ? areas.map(a => `<div class="area-row"><div class="set-name">${esc(a.name)}</div>
       <div class="set-sub">${Math.round(a.sqMi)} sq mi · ${a.complete ? Math.round((a.bytes || 0) / 1048576) + ' MB' : a.missing ? 'some tiles missing' : 'saving…'} · saved ${day(a.saved)}</div>
       <div class="set-buttons"><button class="btn" data-area-go="${esc(a.id)}">Show</button><button class="btn" data-area-ren="${esc(a.id)}">Rename</button><button class="btn" data-area-del="${esc(a.id)}">Delete</button></div></div>`).join('')
-      : '<div class="area-row"><div class="set-sub">No saved areas yet. Open the map layers and tap "Save this area for no signal" before you go where there is no data.</div></div>';
+      : '<div class="area-row"><div class="set-sub">No offline maps yet. Open the map layers and tap "Save this area for no signal" before you go where there is no data.</div></div>';
   }
   $('#btn-save-area').addEventListener('click', () => {
     const o = offlineSt();
@@ -3197,7 +3233,8 @@
       error: 'could not check (' + u.message + ')', idle: 'checks every 2 minutes' }, st = WORDS[u.state] || u.state;
     $('#upd-sub').textContent = `App ${u.app} · screens ${u.web} · ${st}`;
     $('#upd-row').textContent = u.appReady ? `Version ${u.appReadyName} is ready` : `Version ${u.app}${WORDS[u.state] ? ' · ' + st : ''}`;
-    $('#upd-ready').classList.toggle('hidden', !u.appReady);
+    $('#upd-ready').classList.toggle('hidden', !u.appReady); $('#upd-new').textContent = `Version ${u.appReadyName} is ready`;
+    RIDset.due('update', u.appReady);
   }
   $('#btn-upd-check').addEventListener('click', () => { haptic(); if (A && A.checkUpdates) { A.checkUpdates(); $('#upd-sub').textContent = 'Checking for updates…'; } else toast('Updates work in the phone app.'); });
   $('#btn-upd-install').addEventListener('click', () => { haptic(); if (A && A.installUpdate) A.installUpdate(); });
@@ -3209,7 +3246,10 @@
     if (S.mode3d) {
       const d = camLocked() && camTarget(), over = d ? { center: [d.lon, d.lat], zoom: camOwn() && CAM.zoom || map.getZoom(), padding: pad() } : {};   // straight above it
       setCam(null); map.easeTo({ pitch: 0, bearing: 0, duration: 900, ...over });
-    } else go3d({ bearing: map.getBearing() || -20, zoom: Math.max(map.getZoom(), 14.5) });
+    } else {
+      const all = ALL.on && !S.rp && ALL.drawn && viewOf(ALL.at, 17);   // all flights stay in view, with room above for their height
+      go3d({ bearing: map.getBearing() || -20, ...(all ? { ...all, zoom: all.zoom - 0.35 } : { zoom: Math.max(map.getZoom(), 14.5) }) });
+    }
   });
   $('#btn-locate').addEventListener('click', () => {
     haptic();
@@ -3328,7 +3368,7 @@
         const r = await fetch('/logs/index.json', { cache: 'no-store' });
         if (!r.ok) throw new Error('HTTP ' + r.status);
         for (const x of await r.json()) days.push({ day: x.day, size: x.size, src: '/logs/' + x.day + '.jsonl' });
-      } catch (e) { RPD.err = 'This app version cannot open its saved flights. Install the latest update in Settings.'; }
+      } catch (e) { RPD.err = 'This app version cannot open its saved flights. Install the latest update.'; }
       if (S.settings.demo) days.push({ day: 'demo', src: '/assets/demo.jsonl' });
     } else days.push({ day: 'demo', src: '../demo.jsonl' });
     const old = new Map((RPD.days || []).map(x => [x.day, x]));   // keep days already read that have not grown since
@@ -3353,13 +3393,13 @@
   const PAST_DAYS = [[7, '7 days'], [30, '30 days'], [90, '90 days'], [0, 'All']], CLOUD_PAGES = 5, MAC_ID = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i;
   // Then either every flight, or the drones that flew them ("Drones"); a tap on one lists its own flights (replay-17, replay-18), all
   // of them to begin with: dronedays is that list's own choice. up: a tap on "Drones" opened it, so Back goes there.
-  const RPF = { days: 7, by: '', back: null, tab: 'flights', drone: '', droneDays: 0, up: null };
+  const RPF = { days: 7, by: '', area: '', back: null, tab: 'flights', drone: '', droneDays: 0, up: null };
   if (PAST_DAYS.some(([n]) => n === store.get('pastDays'))) RPF.days = store.get('pastDays');
   const dayOf = t => { const d = new Date(t * 1000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
   const daysBack = n => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - n); return d.getTime() / 1000; };   // midnight, n days ago
   const pastDays = () => RPF.drone ? RPF.droneDays : RPF.days;
   const pastFrom = () => pastDays() ? daysBack(pastDays()) : 0;
-  const inPast = day => day === 'demo' ? !RPF.by && !RPF.drone && RPF.tab === 'flights' : !pastDays() || day >= dayOf(pastFrom());
+  const inPast = day => day === 'demo' ? !RPF.by && !RPF.drone && !RPF.area && RPF.tab === 'flights' : !pastDays() || day >= dayOf(pastFrom());
   const droneKey = f => f.serial || f.droneId || (f.demo ? '' : f.id) || '';   // which drone: a flight's or a live one's
   const pastKey = () => RPF.by + '|' + RPF.drone;
   const cloudOn = () => !!window.RIDmine && RIDmine.ready();
@@ -3385,11 +3425,16 @@
     return [...keys].map(k => [k, heardName(k)]);
   }
 
-  function pastDirty() { RPD.rev++; rpList(); allDraw(); }
+  function pastDirty() { RPD.rev++; rpList(); allDraw(); areaRead(); }
   /** The flights to list. One heard by the phone and by drone detectors in the cloud, or by several of them, shows once: the
-   *  longest version of it, the phone's own if that is within 2 min as long. */
+   *  longest version of it, the phone's own if that is within 2 min as long. With an area picked, only those that were over it. */
   function pastItems() {
     if (RPD.items && RPD.items.rev === RPD.rev) return RPD.items.list;
+    const found = pastFound(), a = pastArea();
+    RPD.items = { rev: RPD.rev, found, list: a ? found.filter(f => wasOver(f, a)) : found };
+    return RPD.items.list;
+  }
+  function pastFound() {
     const from = pastFrom(), by = RPF.by, drone = RPF.drone, all = [], got = new Set();
     for (const x of RPD.days || []) if (x.day !== 'demo' && inPast(x.day)) for (const f of x.flights || []) if ((!by || f.by.includes(by)) && (!drone || droneKey(f) === drone)) all.push(f);
     for (const k of drone ? [pastKey(), by + '|'] : [pastKey()])   // one drone's flights: also the ones the whole list already has
@@ -3402,8 +3447,44 @@
       for (const k of on) for (const b of f.by) k.heard.add(b);
       if (!on.length) { f.heard = new Set(f.by); list.push(f); }
     }
-    RPD.items = { rev: RPD.rev, list };
     return list;
+  }
+
+  // Only the flights over one area (area-9). A flight saved on this phone is checked by its own positions, one from the cloud by those
+  // the cloud has within 400 m of the area, 40 flights at a time.
+  const AR = { key: '', busy: false, err: '', turn: 0 };
+  const pastArea = () => RPF.area ? RIDareas.of(RPF.area) : null;
+  /** { from, to, secs, low } of its time over the area; null: it never was; false: it never sent a position; undefined: not known yet. */
+  function wasOver(f, a) {
+    if (f.overKey !== AR.key) { f.overKey = AR.key; f.over = !f.pts ? undefined : f.pts.length ? RIDareas.over(a.points, f.pts) : false; }
+    return f.over;
+  }
+  function areaNew() {   // another area, or its shape changed
+    if (!pastArea()) RPF.area = '';
+    const key = RPF.area && RPF.area + pastArea().points;
+    if (key !== AR.key) Object.assign(AR, { key, busy: false, err: '', turn: AR.turn + 1 });
+  }
+  function areaShow() {   // the map goes to the area the list is about
+    if (!pastArea() || !S.mapReady || ALL.on) return;
+    const [s, w, n, e] = RIDareas.box(pastArea().points);
+    S.homeDue = S.follow = false; home = null;
+    if (!CAM.mode) map.easeTo({ ...viewOf([w, s, e, n], 18), duration: 900 });
+  }
+  async function areaRead() {
+    const a = pastArea(), turn = AR.turn, open = () => AR.turn === turn && (S.kind === 'flights' || !!S.rp);
+    const need = () => { pastItems(); return RPD.items.found.filter(f => wasOver(f, a) === undefined).slice(0, 40); };
+    if (!a || AR.busy || AR.err || !open() || !need().length) return;
+    AR.busy = true;
+    const [s, w, n, e] = RIDareas.box(a.points), up = 400 / 111320, out = up / Math.cos(s * Math.PI / 180), near = { s: s - up, w: w - out, n: n + up, e: e + out };
+    try {
+      for (let some; open() && (some = need()).length;) {
+        const got = new Map((await RIDmine.paths(some.map(f => f.flightId), near)).map(p => [p.flightId, p.points]));
+        if (AR.turn !== turn) return;
+        for (const f of some) f.over = got.has(f.flightId) && RIDareas.over(a.points, got.get(f.flightId).map(([t, ...p]) => [t / 1000, ...p]));
+        RPD.rev++; rpList(); allDraw();
+      }
+    } catch (x) { if (AR.turn === turn) AR.err = x.type ? 'Some flights could not be checked. Try again later.' : 'No connection, so only flights saved on this phone were checked.'; }
+    if (AR.turn === turn) { AR.busy = false; RPD.rev++; rpList(); allDraw(); }
   }
 
   /** The drones that flew the listed flights, the last one heard first. */
@@ -3431,24 +3512,26 @@
     openFlights({ drone: k, back: () => { if (S.st.drones.some(x => x.id === (fr ? fr.sel : d.id))) select('drone', fr ? fr.sel : d.id); } });
   }
 
-  async function openFlights({ by = '', back = null, drone = '' } = {}) {
+  async function openFlights({ by = '', back = null, drone = '', area = '', tab = 'flights' } = {}) {
     if (S.rp) stopReplay(true);
-    allOff();
+    allOff(); pkOff();
     S.kind = 'flights'; S.sel = 'flights'; S.view = '';
-    Object.assign(RPF, { by, back, drone, droneDays: 0, up: null, tab: 'flights' }); RPD.cloud = new Map(); RPD.rev++;
+    Object.assign(RPF, { by, back, drone, area, droneDays: 0, up: null, tab }); areaNew(); RPD.cloud = new Map(); RPD.rev++;
     if (curY() > stops().half + 1) setSheet('half');   // closed or less than half open: open to half
     inner.scrollTop = 0;
     renderSheet();
+    areaShow();
     if (cloudOn()) RIDmine.load().then(pastDirty);
     pastCloud();
     await rpIndex();
     pastDirty();
     await pastRead();
   }
-  /** The last 7 days, and the newest two there are, right away; older days on a tap. For one drone every day, but only the ones it is in. */
+  /** The last 7 days, and the newest two there are, right away; older days on a tap. For one drone every day, but only the ones it is in;
+   *  for an area every day. */
   async function pastRead(all) {
     const near = dayOf(daysBack(7)), drone = RPF.drone;
-    if (all || drone) {
+    if (all || drone || RPF.area) {
       for (const x of (RPD.days || []).filter(y => y.day !== 'demo' && inPast(y.day))) {
         if (S.kind !== 'flights' && !S.rp || RPF.drone !== drone) return;   // left the list meanwhile
         await rpLoadDay(x, drone);
@@ -3461,6 +3544,9 @@
   function pastPick(to) {
     if (RPF.drone && to.days != null) RPF.droneDays = to.days;
     else { Object.assign(RPF, to); if (to.days != null) store.set('pastDays', to.days); }
+    if (to.tab) allOff();
+    areaNew();
+    if (to.area) areaShow();
     Object.assign(ALL, { moved: false, box: '' });
     pastDirty(); pastCloud(); pastRead();
   }
@@ -3472,7 +3558,7 @@
     if (c.busy) return;
     RPD.cloud.set(key, c); c.busy = true; c.err = ''; pastDirty();
     try {
-      for (let n = 0; n < CLOUD_PAGES && c.next !== null && (!c.next || c.next / 1000 >= pastFrom()); n++) {
+      for (let n = 0; n < (RPF.area ? 20 : CLOUD_PAGES) && c.next !== null && (!c.next || c.next / 1000 >= pastFrom()); n++) {
         const p = await RIDmine.flights(by, MAC_ID.test(drone) ? 'mac:' + drone : drone, c.next);
         if (RPD.cloud.get(key) !== c) return;   // signed out, or opened again
         for (const f of p.flights) {
@@ -3497,18 +3583,18 @@
     if (r) startReplay(r, { kind: 'flights', sel: 'flights' }); else { toast(say, 3500); pastDirty(); }
   }
 
-  // ---------- "Show all flights on map" (replay-19 to replay-22): every listed flight of one drone, each in the color of the dot in its
+  // ---------- "Show all flights on map" (replay-19): every listed flight of one drone, each in the color of the dot in its
   // row. Only while it is switched on, and never kept. The phone's own flights are drawn from its log, the account's from the cloud
   // (drones.paths, about 200 points a flight), 40 at a time, the newest first.
   const allItems = () => ALL.on ? [...pastItems()].sort((a, b) => b.t0 - a.t0) : [];
   const allName = () => nameOf({ serial: MAC_ID.test(RPF.drone) ? undefined : RPF.drone, model: (pastItems().find(f => f.model) || {}).model });
-  function allPath(P) {   // [seconds, lat, lon, height] to map corners; one corner for a drone that never moved
+  function allPath(P) {   // [seconds, lat, lon, height] to a smoothed path; one corner for a drone that never moved
     const clean = cleanTrack(P);
-    return clean.length < 2 ? clean.map(p => [p[2], p[1]]) : rounded(clean, 2, 2).coords;
+    return clean.length < 2 ? { coords: clean.map(p => [p[2], p[1]]) } : rounded(clean, 2, 2);
   }
   function allLine(f) {   // null: it never sent a position; undefined: not here yet
-    if (f.line === undefined && f.pts) f.line = f.pts.length ? allPath(f.pts) : null;
-    return f.line;
+    if (f.path === undefined && f.pts) f.path = f.pts.length ? allPath(f.pts) : null;
+    return f.path && f.path.coords;
   }
   function allSet(on) {
     allOff();
@@ -3545,9 +3631,49 @@
       for (const [x, y] of line) { box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y); box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], y); }
     });
     if (F.length || ALL.drawn) map.getSource('allfl').setData(fc(F));
-    ALL.drawn = F.length > 0;
+    ALL.drawn = F.length > 0; ALL.at = box;
+    ALL.key3d = ''; allDraw3d();
     if (F.length && !ALL.moved && ALL.box !== String(box)) { ALL.box = String(box); map.easeTo({ ...viewOf(box, 17), bearing: 0, duration: 900 }); }
     if (list.length && !ALL.err) allRead();
+  }
+  /** In 3D each of these paths is at the height it was flown, with a wall down to the ground, as a live drone's is. */
+  function allDraw3d() {
+    if (!S.mapReady || !map.getLayer('paths3d')) return;
+    const on = S.mode3d && S.settings.trail3d && ALL.drawn;
+    if (on !== ALL.in3d) { ALL.in3d = on; ALL.key3d = ''; for (const id of ['allfl-case', 'allfl-line']) map.setLayoutProperty(id, 'visibility', on ? 'none' : 'visible'); }
+    if (!on) { if (PATHS3D.count) load3d(PATHS3D, null); ALL.flown = []; return; }
+    const key = 'z' + Math.round(map.getZoom()) + GM.on;
+    if (ALL.key3d === key) return;
+    ALL.key3d = key; ALL.flown = [];
+    const B = bufs3d(), list = allItems().map((f, i) => ({ f, i })).filter(({ f }) => f.path && f.path.P), few = Math.max(60, Math.floor(30000 / Math.max(1, list.length)));
+    list.sort((a, b) => (b.f.id === ALL.pick) - (a.f.id === ALL.pick));   // the picked one first, so that there is always room for it
+    for (const { f, i } of list) {
+      const r = f.path, P = thinned(r.P, few), g0 = ground3d(r.lon0, r.lat0), on = f.id === ALL.pick, a = on ? 1 : ALL.pick ? 0.3 : i < ALL_COL.length ? 0.95 : 0.6;
+      if (g0 == null) { ALL.key3d = ''; continue; }   // its ground isn't loaded yet
+      const it = scene3d(r, P, g0, GM.on ? 0 : g0);
+      if (!push3d(B, it, rgb(ALL_COL[i % ALL_COL.length]), { wall: on ? 0.34 : ALL.pick ? 0.03 : 0.14, foot: on ? 0.06 : 0.01, age: () => (a - 0.3) / 0.62, w: on ? 1.7 : 1.15 })) break;
+      ALL.flown.push({ f, pts: it.pts });
+    }
+    load3d(PATHS3D, B);
+  }
+  /** The flight whose path in 3D is nearest to a tap, at most 14 px away. */
+  function allNear(x, y) {
+    const { m, zoff } = PATHS3D.seen || {}, W = mapBox.clientWidth / 2, H = mapBox.clientHeight / 2;
+    let best = null, most = 14;
+    if (m) for (const { f, pts } of ALL.flown) {
+      let a = null;
+      for (const [px, py, pz] of pts) {
+        const z = pz - zoff, w = m[3] * px + m[7] * py + m[11] * z + m[15];
+        const b = w > 0 ? [W * (1 + (m[0] * px + m[4] * py + m[8] * z + m[12]) / w), H * (1 - (m[1] * px + m[5] * py + m[9] * z + m[13]) / w)] : null;
+        if (a && b) {
+          const dx = b[0] - a[0], dy = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+          const far = Math.hypot(a[0] + t * dx - x, a[1] + t * dy - y);
+          if (far < most) { most = far; best = f; }
+        }
+        a = b;
+      }
+    }
+    return best;
   }
   async function allRead() {
     const turn = ALL.turn, need = () => allItems().filter(f => allLine(f) === undefined).slice(0, 40);
@@ -3556,7 +3682,7 @@
     try {
       for (let some; (some = need()).length;) {
         const got = new Map((await RIDmine.paths(some.map(f => f.flightId))).map(p => [p.flightId, p.points]));
-        for (const f of some) f.line = got.has(f.flightId) ? allPath(got.get(f.flightId).map(([t, lat, lon]) => [t / 1000, lat, lon])) : null;
+        for (const f of some) f.path = got.has(f.flightId) ? allPath(got.get(f.flightId).map(([t, ...p]) => [t / 1000, ...p])) : null;
         if (ALL.turn !== turn) return;   // switched off meanwhile
         pastDirty();
       }
@@ -3577,8 +3703,10 @@
   }
   function allTap({ x, y }) {
     if (!ALL.on || S.rp) return false;
+    const near = ALL.in3d && allNear(x, y);
+    if (near) { allPick(near, true); return true; }
     for (const r of [4, 14]) {
-      const hit = map.queryRenderedFeatures([[x - r, y - r], [x + r, y + r]], { layers: ['allfl-line', 'allfl-dot'] })[0], f = hit && RPD.byId.get(hit.properties.id);
+      const hit = map.queryRenderedFeatures([[x - r, y - r], [x + r, y + r]], { layers: ALL.in3d ? ['allfl-dot'] : ['allfl-line', 'allfl-dot'] })[0], f = hit && RPD.byId.get(hit.properties.id);
       if (f) { allPick(f, true); return true; }
     }
     return false;
@@ -3592,7 +3720,7 @@
     if (!on) return;
     const list = allItems(), n = list.filter(allLine).length, c = RPD.cloud.get(pastKey());
     const wait = ALL.busy || c && c.busy || (RPD.days || []).some(x => x.loading);
-    $('#all-text').textContent = wait ? 'Loading flights…' : `${n === list.length ? n : `${n} of ${list.length}`} flight${list.length === 1 ? '' : 's'} of ${allName()}`;
+    $('#all-text').textContent = wait ? 'Loading flights…' : `${n === list.length ? n : `${n} of ${list.length}`} flight${list.length === 1 ? '' : 's'} ${RPF.drone ? 'of ' + allName() : 'over ' + (pastArea() || {}).name}`;
   }
   $('#all-text').addEventListener('click', () => { haptic(); if (S.kind !== 'flights') allList(); else setSheet(sheetOpen() ? 'mini' : 'half'); ALL.box = ''; allDraw(); });
   $('#all-x').addEventListener('click', () => { haptic(); allSet(false); });
@@ -3609,15 +3737,16 @@
   const andList = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
   function rpRow(f, all) {   // all: its place among all the flights on the map, or null
     const c = CMAP[f.droneId], none = all != null && allLine(f) === null, on = all != null && ALL.pick === f.id, heard = [...(f.heard || f.by)].map(heardName);
-    const facts = none ? 'No path: it never sent its position' : f.cloud ? [f.closest == null ? '' : `Closest ${fmtDist(f.closest)}`, f.maxH == null ? '' : `${f.closest == null ? 'Up' : 'up'} to ${ft(f.maxH)} ft`].filter(Boolean).join(' · ') || `${f.records} messages`
+    const facts = none ? 'No path: it never sent its position' : pastArea() && f.over ? `${f.over.secs < 1 ? 'A moment' : rpMin(f.over.secs)} over it${f.over.low == null ? '' : ` · lowest ${ft(f.over.low)} ft`}` : f.cloud ? [f.closest == null ? '' : `Closest ${fmtDist(f.closest)}`, f.maxH == null ? '' : `${f.closest == null ? 'Up' : 'up'} to ${ft(f.maxH)} ft`].filter(Boolean).join(' · ') || `${f.records} messages`
       : `Up to ${ft(f.maxH)} ft · ${fmtDist(f.distM)} flown${f.top ? ` · ${mph(f.top)} mph top` : ''}`;
-    return `<div class="row rp-row${on ? ' picked' : ''}" data-kind="flight" data-id="${esc(f.id)}" style="--dc:${all != null ? ALL_COL[all % ALL_COL.length] : PAL[c == null ? 0 : c]}">
+    const pk = PK.on ? PK.pick.has(f.id) : null;
+    return `<div class="row rp-row${on ? ' picked' : ''}${pk === false ? ' pk-out' : ''}" ${pk == null ? 'data-kind="flight"' : `data-kind="pick" role="checkbox" aria-checked="${pk}"`} data-id="${esc(f.id)}" style="--dc:${all != null ? ALL_COL[all % ALL_COL.length] : PAL[c == null ? 0 : c]}">
       ${all != null ? `<span class="rp-dot${none ? ' none' : ''}"></span>` : `<div class="r-icon">${iconSvg(iconOf(f))}</div>`}
       <div class="r-main"><div class="r-title"><span>${rpWhen(f)}</span><span class="rp-len">${rpMin(f.t1 - f.t0)}</span></div>
         ${RPF.drone ? '' : `<div class="rp-sub">${esc(named(f) ? named(f) + ' · ' + shortModel(f) : modelOf(f))}</div>`}
         <div class="rp-sub2">${RPD.opening === f.id ? 'Opening…' : facts}</div>
         ${heard.length ? `<div class="rp-sub2">Heard by ${esc(andList(heard))}</div>` : ''}</div>
-      ${all == null || on ? `<span class="rp-go">${ICON.play}</span>` : ''}</div>`;
+      ${pk != null ? `<span class="pk-tick${pk ? ' on' : ''}">${pk ? ICON.check : ''}</span>` : all == null || on ? `<span class="rp-go">${ICON.play}</span>` : ''}</div>`;
   }
   function heardAt(t) { const day = dayOf(t), l = dayLabel(day).split(' · ')[0]; return `${l === 'Today' || l === 'Yesterday' ? l.toLowerCase() : l}, ${clock(t)}`; }
   function pastDroneRow(x) {
@@ -3630,38 +3759,47 @@
       <span class="rp-go">›</span></div>`;
   }
   function pastHead(put) {
-    const at = f => inner.querySelector(`[data-f="${f}"]`), k = RPF.drone, d = k && { serial: MAC_ID.test(k) ? undefined : k, model: (pastItems().find(f => f.model) || {}).model };
-    put(at('ftitle'), k ? esc(nameOf(d)) : 'Past flights');
+    const at = f => inner.querySelector(`[data-f="${f}"]`), k = RPF.drone, a = pastArea(), d = k && { serial: MAC_ID.test(k) ? undefined : k, model: (pastItems().find(f => f.model) || {}).model };
+    put(at('ftitle'), k ? esc(nameOf(d)) : a ? `${RPF.tab === 'drones' ? 'Drones' : 'Flights'} over ${esc(a.name)}` : 'Past flights');
     put(at('fsub'), k ? `<span class="mono">${esc(k)}</span>` : RPF.tab === 'drones' ? 'Tap a drone to see its flights' : 'Tap a flight to replay it');
   }
   function pastFilters() {
     if (!A && !cloudOn()) return '';   // the web page: only the demo flights
-    const who = pastSources(), days = pastDays();
+    const who = pastSources(), days = pastDays(), areas = RIDareas.all(), may = RIDareas.may();
     return (RPF.drone ? nameRow({ serial: MAC_ID.test(RPF.drone) ? '' : RPF.drone, model: (pastItems().find(f => f.model) || {}).model })
       : `<div class="seg past-tab" role="radiogroup" aria-label="What to list">${[['flights', 'Flights'], ['drones', 'Drones']].map(([k, w]) => `<button data-past-tab="${k}" role="radio" aria-checked="${k === RPF.tab}"${k === RPF.tab ? ' class="on"' : ''}>${w}</button>`).join('')}</div>`) +
       `<div class="seg past-days" role="radiogroup" aria-label="How far back">${PAST_DAYS.map(([n, w]) => `<button data-past="${n}" role="radio" aria-checked="${n === days}"${n === days ? ' class="on"' : ''}>${w}</button>`).join('')}</div>` +
+      (!areas.length && !may ? '' : `<select class="past-who" data-past-where aria-label="Flown over">${[['', 'Flown anywhere'], ...areas.map(a => [a.id, 'Over ' + a.name]), ...(may ? [['new', 'Draw a new area…']] : [])].map(([k, w]) => `<option value="${esc(k)}"${k === RPF.area ? ' selected' : ''}>${esc(w)}</option>`).join('')}</select>`) +
       (who.length < 2 && !RPF.by ? '' : who.length > 6   // one pick list instead of a wall of buttons
         ? `<select class="past-who" data-past-who aria-label="Heard by">${[['', 'All drone detectors']].concat(who).map(([k, w]) => `<option value="${esc(k)}"${k === RPF.by ? ' selected' : ''}>${esc(w)}</option>`).join('')}</select>`
         : `<div class="past-by" role="radiogroup" aria-label="Heard by">${[['', 'All']].concat(who).map(([k, w]) => `<button data-past-by="${esc(k)}" role="radio" aria-checked="${k === RPF.by}"${k === RPF.by ? ' class="on"' : ''}>${esc(w)}</button>`).join('')}</div>`) +
-      (RPF.drone && (ALL.on || pastItems().length) ? `<label class="set past-all"><div><div class="set-name">Show all flights on map</div>${ALL.on ? `<div class="set-sub">Tap a flight to see it on the map. Tap it again to replay it.</div>
+      ((RPF.drone || RPF.area && RPF.tab === 'flights') && (ALL.on || pastItems().length) ? `<label class="set past-all"><div><div class="set-name">Show all flights on map</div>${ALL.on ? `<div class="set-sub">Tap a flight to see it on the map. Tap it again to replay it.</div>
         <div class="set-sub pa-key"><span class="rp-dot"></span>Start<span class="rp-dot none"></span>End</div>` : ''}</div><input type="checkbox" data-past-all${ALL.on ? ' checked' : ''}><span class="sw"></span></label>` : '');
+  }
+  /** The report in one line: "6 flights by 2 drones over Home farm in the last 30 days". */
+  function areaSum(a) {
+    const n = pastItems().length, d = pastDrones().length, many = (x, w) => `<b>${x} ${w}${x === 1 ? '' : 's'}</b>`;
+    return `<div class="rp-sum">${many(n, 'flight')}${RPF.drone ? '' : ` by ${many(d, 'drone')}`} over ${esc(a.name)}${pastDays() ? ` in the last ${pastDays()} days` : ''}</div>`;
   }
   function rpList() {
     if (S.view !== 'flights') return;
     const box = inner.querySelector('[data-f="flist"]'), fil = inner.querySelector('[data-f="ffil"]'); if (!box) return;
     const put = (el, h) => { if (el.drawn !== h) { el.innerHTML = h; el.drawn = h; } };
+    if (PK.on) return pkList(put, box, fil);
     pastHead(put); put(fil, pastFilters());
-    const drones = RPF.tab === 'drones' && !RPF.drone;
+    const drones = RPF.tab === 'drones' && !RPF.drone, area = pastArea();
     const c = RPD.cloud.get(pastKey()), from = pastFrom(), rows = new Map(), add = (day, t, html) => { if (!rows.has(day)) rows.set(day, []); rows.get(day).push([t, html]); };
     let h = [RPD.err, c && c.err].filter(Boolean).map(x => `<div class="rp-note">${esc(x)}</div>`).join('');
     if (ALL.err && !(c && c.err)) h += `<div class="rp-note">${esc(ALL.err)}</div><div class="set-buttons"><button class="btn" data-act="allpaths">Try again</button></div>`;
+    if (AR.err && !(c && c.err)) h += `<div class="rp-note">${esc(AR.err)}</div><div class="set-buttons"><button class="btn" data-act="areapaths">Try again</button></div>`;
     if (!RPD.days) return put(box, h + '<div class="rp-note">Looking for saved flights…</div>');
+    if (area && pastItems().length) h += areaSum(area);
     if (drones) h += pastDrones().map(pastDroneRow).join('');
     else if (ALL.on) allItems().forEach((f, i) => add(f.day, f.t0, rpRow(f, i)));
     else for (const f of pastItems()) add(f.day, f.t0, rpRow(f));
     if (!drones && !RPF.drone) for (const l of (c || { lost: [] }).lost) if (l.at / 1000 >= from) add(dayOf(l.at / 1000), l.at / 1000, `<div class="rp-note">Some flights heard by ${esc(l.by.name)} were lost here: its storage was full.</div>`);
     const unread = RPD.days.filter(x => inPast(x.day) && x.day !== 'demo' && (!x.flights || x.loading)), reading = unread.some(x => x.loading);
-    if (!drones && !RPF.drone) for (const x of RPD.days) {
+    if (!drones && !RPF.drone && !area) for (const x of RPD.days) {
       if (!inPast(x.day)) continue;
       if (x.day === 'demo') for (const f of x.flights || []) add('demo', f.t0, rpRow(f));
       const note = t => add(x.day, -1, t);   // after that day's flights
@@ -3672,18 +3810,96 @@
       else if (!x.flights.length && !RPF.by && !rows.has(x.day)) note('<div class="rp-note">No flights this day (drones were heard only on the ground).</div>');
     }
     const order = [...rows.keys()].sort((a, b) => a === 'demo' ? 1 : b === 'demo' ? -1 : a < b ? 1 : -1);
-    for (const day of order) h += `<div class="sh-section rp-dayhead">${esc(dayLabel(day))}</div>` + rows.get(day).sort((a, b) => b[0] - a[0]).map(r => r[1]).join('');
+    let pdf = !drones && pastItems().length ? `<button class="btn pk-open" data-act="pk">${ICON.pdf}Export as PDF</button>` : '';   // on the first day's line
+    for (const day of order) h += `<div class="sh-section rp-dayhead">${esc(dayLabel(day))}${pdf}</div>` + (pdf = '', rows.get(day).sort((a, b) => b[0] - a[0]).map(r => r[1]).join(''));
     const busy = c && c.busy, some = drones ? h.includes('rp-drone') : order.some(d => d !== 'demo');
-    if ((drones || RPF.drone) && reading) h += '<div class="rp-note">Reading saved signals…</div>';
+    if ((drones || RPF.drone || area) && reading) h += '<div class="rp-note">Reading saved signals…</div>';
     else if (drones && unread.length) h += `<div class="set-buttons"><button class="btn" data-act="pastdays">Look in ${unread.length} more day${unread.length === 1 ? '' : 's'} on this phone</button></div>`;
+    const blind = area && !busy ? RPD.items.found.filter(f => f.over === false).length : 0;
     if (busy) h += `<div class="rp-note">Looking for ${drones ? 'drones' : 'flights'} in your account…</div>`;
-    else if (!some && !(drones || RPF.drone ? reading : false) && (A || cloudOn())) {
-      const none = !RPD.days.some(x => x.day !== 'demo') && !(c && c.flights.length) && !RPF.by && !RPF.drone && (!pastDays() || !(c && c.next));
+    else if (AR.busy) h += '<div class="rp-note">Checking which flights were over it…</div>';
+    else if (!some && !(drones || RPF.drone || area ? reading : false) && !AR.err && (A || cloudOn())) {
+      const none = !RPD.days.some(x => x.day !== 'demo') && !(c && c.flights.length) && !RPF.by && !RPF.drone && !area && (!pastDays() || !(c && c.next));
       h += `<div class="rp-note">${none ? 'No saved flights yet. Flights show up here once your drone detector has heard a drone.'
-        : `No ${drones ? 'drones' : 'flights'}${RPF.drone ? ' of this drone' : ''}${RPF.by ? ` heard by ${esc(heardName(RPF.by))}` : ''}${pastDays() ? ` in the last ${pastDays()} days. Pick a longer time above to look further back.` : ' yet.'}`}</div>`;
+        : `No ${drones ? 'drones' : 'flights'}${RPF.drone ? ' of this drone' : ''}${area ? ` over ${esc(area.name)}` : ''}${RPF.by ? ` heard by ${esc(heardName(RPF.by))}` : ''}${pastDays() ? ` in the last ${pastDays()} days. Pick a longer time above to look further back.` : ' yet.'}`}</div>`;
     }
+    if (blind) h += `<div class="rp-note">${blind === 1 ? '1 flight' : blind + ' flights'} never sent a position, so nobody can tell if ${blind === 1 ? 'it was' : 'they were'} over it.</div>`;
     if (!busy && c && (c.err || c.next && c.next / 1000 >= from)) h += `<div class="set-buttons"><button class="btn" data-act="pastmore">${c.err ? 'Try again' : drones ? 'Look further back' : 'Show older flights'}</button></div>`;
     put(box, h);
+  }
+
+  // ---------- "Export as PDF" (replay-21 to replay-25): pick flights of the list, and report-pdf.js writes the file
+  const PK = { on: false, pick: new Set(), busy: '', part: 0, err: '', turn: 0 }, PK_MAX = 50;
+  function pkOff() { PK.turn++; Object.assign(PK, { on: false, busy: '', err: '' }); }
+  function pkEnd() { const y = PK.y; pkOff(); pastShow(y); }
+  function pkStart() {
+    PK.y = inner.scrollTop; allOff();
+    Object.assign(PK, { on: true, busy: '', err: '', pick: new Set() });
+    pkAll(); inner.scrollTop = 0;
+  }
+  const pkNow = () => [...pastItems()].sort((a, b) => b.t0 - a.t0);
+  function pkAll() {
+    const all = pkNow(), any = all.some(f => PK.pick.has(f.id));
+    PK.pick = new Set(any ? [] : all.slice(0, PK_MAX).map(f => f.id)); PK.err = '';
+    pastDirty();
+  }
+  function pkTap(id) {
+    if (PK.busy) return;
+    if (PK.pick.has(id)) PK.pick.delete(id);
+    else if (PK.pick.size >= PK_MAX) return toast(`One PDF holds up to ${PK_MAX} flights`, 2500);
+    else PK.pick.add(id);
+    haptic(); PK.err = ''; pastDirty();
+  }
+  function pkList(put, box, fil) {
+    const at = f => inner.querySelector(`[data-f="${f}"]`), all = pkNow(), n = all.filter(f => PK.pick.has(f.id)).length;
+    put(at('ftitle'), 'Export as PDF'); put(at('fsub'), `${n} of ${all.length} flight${all.length === 1 ? '' : 's'} picked`);
+    put(fil, `<div class="pk-bar">${PK.busy ? `<div class="pk-say"><span>${esc(PK.busy)}</span><i style="width:${Math.round(PK.part * 100)}%"></i></div><button class="btn" data-act="pk-stop">Stop</button>`
+      : `<button class="btn" data-act="pk-all">${n ? 'Pick none' : 'Pick all'}</button><button class="btn on" data-act="pk-go"${n ? '' : ' disabled'}>Export PDF</button>`}</div>` +
+      (PK.busy && PK.slow ? '<div class="rp-note">The aerial photos can take up to a minute.</div>' : PK.err ? `<div class="rp-note">${esc(PK.err)}</div>` : '') +
+      (all.length > PK_MAX ? `<div class="rp-note">One PDF holds up to ${PK_MAX} flights.</div>` : ''));
+    let h = '', day = '';
+    for (const f of all) { if (f.day !== day) h += `<div class="sh-section rp-dayhead">${esc(dayLabel(day = f.day))}</div>`; h += rpRow(f); }
+    put(box, h);
+  }
+  async function pkMake() {
+    const list = pkNow().filter(f => PK.pick.has(f.id)).reverse(), a = pastArea(), drone = RPF.drone, turn = ++PK.turn;   // the oldest first
+    const here = () => PK.turn === turn && S.kind === 'flights', say = (w, part) => { if (here()) { PK.busy = w; PK.part = part; pastDirty(); } };
+    const each = async (n, work) => { let i = 0; await Promise.all([0, 1, 2, 3].map(async () => { while (i < n && here()) await work(i++); })); };
+    const many = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`, day = t => new Date(t * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    if (!list.length) return;
+    PK.err = ''; PK.slow = false;
+    try {
+      const flights = []; let done = 0, x;
+      say(`Getting ${many(list.length, 'flight')}…`, 0);
+      try {
+        await each(list.length, async i => {
+          const f = list[i], r = f.pts ? f : await RIDmine.track(f), pts = r ? r.pts : [];
+          flights[i] = { color: ALL_COL[i % ALL_COL.length], name: named(f), model: modelOf(f), serial: f.serial || '', by: andList([...(f.heard || f.by)].map(heardName)), t0: f.t0, t1: f.t1,
+            maxH: r && pts.some(p => p[3] != null) ? r.maxH : f.maxH, distM: r ? r.distM : null, top: r ? r.top : 0, pts, pil: r ? r.pil : [], over: a && pts.length ? RIDareas.over(a.points, pts) : null };
+          say(`Got ${++done} of ${many(list.length, 'flight')}…`, done / list.length * 0.5);
+        });
+      } catch (e) { x = e; }
+      if (!here()) return;
+      if (x) { PK.err = x.type ? 'Some flights didn’t load. Try again later.' : 'No connection. Flights from your account need data. You can still pick flights saved on this phone.'; return; }
+      const zone = style => new Intl.DateTimeFormat('en-US', { timeZoneName: style }).formatToParts(list[0].t0 * 1000).find(p => p.type === 'timeZoneName').value;
+      const drones = new Set(list.map(f => droneKey(f) || f.id)).size, d0 = day(list[0].t0), d1 = day(Math.max(...list.map(f => f.t1))), now = Date.now() / 1000;
+      const who = drone && (named(list[0]) || modelOf(list[0]));
+      const report = {
+        title: (drone ? `Flights of ${who}` : 'Drone flights') + (a ? ` over ${a.name}` : ''), range: d0 === d1 ? d0 : `${d0} – ${d1}`, count: `${many(list.length, 'flight')} by ${many(drones, 'drone')}`,
+        made: `${day(now)}, ${clock(now)}`, zone: (() => { try { return zone('longGeneric'); } catch (e) { return zone('long'); } })(),
+        area: a && { name: a.name, points: a.points, inside: (la, lo) => RIDareas.inside(a.points, la, lo) }, flights,
+        fmt: { ft, dist: fmtDist, mph, clock: rpClock, date: t => new Date(t * 1000).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }),
+          dur: s => { const v = Math.round(s), h = Math.floor(v / 3600), m = Math.floor(v % 3600 / 60); return h ? `${h} h ${m} min` : m ? `${m} min ${v % 60} s` : `${v} s`; }, min: rpMin },
+      };
+      const V = RIDpdf.views(report), pics = [], until = Date.now() + 45000; let got = 0;   // after that only the quick photos
+      PK.slow = V.some(v => v); say('Getting aerial photos…', 0.5);
+      await each(V.length, async i => { pics[i] = await RIDpdf.photo(V[i], until); say(`Got ${++got} of ${many(V.length, 'aerial photo')}…`, 0.5 + got / V.length * 0.5); });
+      if (!here()) return;
+      const data = RIDpdf.build(report, pics, now), name = `${report.title}, ${report.range}`.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/ +/g, ' ').slice(0, 90).trim() + '.pdf';
+      if (A && A.sharePdf) { let s = ''; for (let i = 0; i < data.length; i += 0x8000) s += String.fromCharCode.apply(null, data.subarray(i, i + 0x8000)); A.sharePdf(name, btoa(s)); }
+      else { const l = document.createElement('a'); l.href = URL.createObjectURL(new Blob([data], { type: 'application/pdf' })); l.download = name; l.click(); setTimeout(() => URL.revokeObjectURL(l.href), 60000); }
+    } catch (e) { console.error(e); PK.err = 'The PDF could not be made. Try again.'; }
+    finally { if (PK.turn === turn) { PK.busy = ''; pastDirty(); } }
   }
 
   // ---------- the player
@@ -3840,12 +4056,32 @@
   });
   const endScrub = e => { if (S.rp && e.target.classList && e.target.classList.contains('rp-range')) { S.rp.scrub = false; S.rp.wall = performance.now(); } };
   inner.addEventListener('change', endScrub);
+  inner.addEventListener('change', e => {
+    if (!e.target.matches('[data-past-where]')) return;
+    haptic();
+    if (e.target.value !== 'new') return pastPick({ area: e.target.value });
+    e.target.value = RPF.area;
+    RIDareas.start({ then: id => { if (id) pastPick({ area: id }); } });
+  });
   inner.addEventListener('change', e => { if (e.target.matches('[data-past-who]')) { pastPick({ by: e.target.value }); haptic(); } else if (e.target.matches('[data-past-all]')) { haptic(); allSet(e.target.checked); } });
   inner.addEventListener('pointerup', endScrub, true);
   inner.addEventListener('touchend', endScrub, true);
   // detectors.js opens the list for one drone detector; cloud.js empties it on signing out
-  window.RIDpast = { open: openFlights, forget() { allOff(); RPD.cloud = new Map(); RPF.by = ''; RPF.back = null; pastDirty(); } };
-  RIDnames.onChange(() => { if (!S.st) return; allBar(); renderSheet(); if (S.mapReady) renderMap(); });
+  window.RIDpast = { open: openFlights, forget() { allOff(); RPD.cloud = new Map(); RPF.by = RPF.area = ''; RPF.back = null; areaNew(); pastDirty(); } };
+  RIDareas.onChange(() => { RIDalerts.changed(); areaNew(); pastDirty(); });
+  RIDareas.init({
+    map, store, haptic, toast, esc, report,
+    drawing(on, box) {
+      document.body.classList.toggle('drawing', on); $('#draw-bar').classList.toggle('hidden', !on);
+      placeAttrib(); placeMarks();
+      if (!on) return camUI();
+      S.homeDue = S.follow = false; home = null;
+      if (CAM.mode) setCam(null);
+      map.easeTo({ ...(box ? viewOf([box[1], box[0], box[3], box[2]], 18) : { padding: pad() }), pitch: 0, bearing: 0, duration: 700 });
+    },
+    show(box) { S.homeDue = S.follow = false; home = null; if (S.sel || sheetOpen()) setSheet('mini'); map.easeTo({ ...viewOf([box[1], box[0], box[3], box[2]], 18), duration: 900 }); },
+  });
+  RIDnames.onChange(() => { RIDalerts.changed(); if (!S.st) return; allBar(); renderSheet(); if (S.mapReady) renderMap(); });
   // detectors.js makes flights from the cloud with these; parse, stop and state are for debugging over USB
   window.RIDrp = { parse: parseFlights, start: (f, from) => startReplay(f, from), stop: () => stopReplay(), state: () => S.rp, flight: mkFlight, model: modelOf, icon: d => iconSvg(iconOf(d)) };
 
@@ -3883,7 +4119,7 @@
     onUpdate(u) {
       renderUpdate(u);
       if (u.webUpdated) toast('New screens downloaded. Reloading…', 2500);
-      else if (u.appReady && S.updToasted !== u.appReadyName) { S.updToasted = u.appReadyName; toast(`Update ${esc(u.appReadyName)} is ready. Open Settings and tap Install update.`, 7000); }
+      else if (u.appReady && S.updToasted !== u.appReadyName) { S.updToasted = u.appReadyName; toast(`Update ${esc(u.appReadyName)} is ready. Tap the round button at the top right, then Install update.`, 7000); }
     },
     onReport(ok, name) {
       if (!ok) { toast('Could not save the report.'); return; }
@@ -3900,9 +4136,10 @@
     setKeyboard(h) { keyboard = h; fitKeyboard(); },   // Android: how much of the screen its keyboard covers, 0 when it is away
     /** A tapped alert. The drone may not be here yet: the app has just opened, or only the cloud heard it. */
     /** Tapped news of a drone detector: its page. */
-    detector(serial) { if (window.RIDmine) { haptic(); syncSettings(); setBody.scrollTop = 0; RIDmine.show(serial); } },
-    select(id) { if (S.rp) stopReplay(true); allOff(); S.want = { id: id.toUpperCase(), until: Date.now() + 60000 }; openWanted(); },
+    detector(serial) { RIDareas.stop(); if (window.RIDmine) { haptic(); syncSettings(); setBody.scrollTop = 0; RIDmine.show(serial); } },
+    select(id) { RIDareas.stop(); if (S.rp) stopReplay(true); allOff(); S.want = { id: id.toUpperCase(), until: Date.now() + 60000 }; openWanted(); },
     back() {
+      if (RIDareas.drawing()) { RIDareas.leave(); return true; }
       if (window.RIDmine && RIDmine.closeWifi()) return true;
       if (!modal.classList.contains('hidden')) { if (setPage !== 'main') setBack(); else modal.classList.add('hidden'); return true; }
       if (!imgModal.classList.contains('hidden')) { imgModal.classList.add('hidden'); return true; }

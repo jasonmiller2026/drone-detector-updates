@@ -1,4 +1,4 @@
-/* Drone Lookout - "My drone detectors" in Settings: the ones paired with this phone and the ones in the signed-in account, in one
+/* Drone Lookout - "My drone detectors" in the menu: the ones paired with this phone and the ones in the signed-in account, in one
    list, with a page for each (spec manage-my-handhelds.md, use-the-handheld-receiver.md, join-a-wi-fi-network.md).
    app.js gives it the Settings panel (window.RIDset) and calls tick(); cloud.js gives it the account (RIDmine.cloud). */
 'use strict';
@@ -23,9 +23,9 @@ window.RIDlive = (function () {
 })();
 /** The drone detectors whose location shows on this phone's map (manage-13: all but the ones switched off here), by serial number, each with its name and the last place
  *  it gave: { name, lat, lon, at }. Kept on the phone, so the map opens on them at once, also with no signal. `spot`: where it has been standing, and since when.
- *  How far away it heard a drone from there (manage-14): `cloud`, what the cloud counts, and `own`: [metres, when], what this phone saw. */
+ *  How far away it heard a drone from there (manage-14): `cloud`, what the cloud counts, and `own`: [metres, when], what this phone saw. Both go when it moves. */
 window.RIDplace = (function () {
-  const KEY = 'rid.places', OFF = 'rid.placesOff', SPOT_M = 300, STILL_MS = 45000, RANGE_MS = 30 * 86400000, rad = Math.PI / 180;
+  const KEY = 'rid.places', OFF = 'rid.placesOff', SPOT_M = 300, STILL_MS = 45000, FRESH_MS = 12000, RANGE_MS = 30 * 86400000, rad = Math.PI / 180;
   const metres = (a, b) => 12742017.6 * Math.asin(Math.min(1, Math.sqrt(Math.sin((b.lat - a.lat) * rad / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin((b.lon - a.lon) * rad / 2) ** 2)));
   let all = {}, off = [];
   try { all = JSON.parse(localStorage.getItem(KEY)) || {}; off = JSON.parse(localStorage.getItem(OFF)) || []; } catch (e) { }
@@ -39,23 +39,23 @@ window.RIDplace = (function () {
     /** Gone from this phone and the account: added again later, it starts on the map again. */
     drop(serial) { if (serial in all) { delete all[serial]; save(); } if (off.includes(serial)) { off = off.filter(s => s !== serial); keepOff(); } },
     known: () => [...Object.keys(all), ...off],
-    /** The newest answer counts, whichever way it came. */
+    /** The newest answer counts, whichever way it came. `p.moving`: on the move, as the cloud says. */
     put(serial, p) {
       const a = all[serial]; if (!a || !Number.isFinite(p.lat) || !Number.isFinite(p.lon) || !(p.at > (a.at || 0))) return;
       const s = a.spot || a;
-      if (!s.at || metres(s, p) > SPOT_M) { a.spot = { lat: p.lat, lon: p.lon, at: p.at }; delete a.cloud; delete a.own; }   // another spot: what it heard from the last one doesn't count
+      if (!s.at || p.moving || metres(s, p) > SPOT_M) { a.spot = { lat: p.lat, lon: p.lon, at: p.at }; delete a.cloud; delete a.own; }   // another spot: what it heard from the last one doesn't count
       else if (!a.spot) a.spot = { lat: a.lat, lon: a.lon, at: a.at };
       a.still = p.at - a.spot.at >= STILL_MS;
       Object.assign(a, { lat: p.lat, lon: p.lon, at: p.at }); save();
     },
-    /** What the cloud counts from where it stands now, over 30 days. */
+    /** What the cloud counts since it came to this place, at most 30 days, or hears right now while it is on the move. */
     count(serial, m) { const a = all[serial]; if (a && a.at && (a.cloud || null) !== m) { if (m) a.cloud = m; else delete a.cloud; save(); } },
-    /** It heard a drone at this place just now: `m` metres away as it measured that itself, or, over Bluetooth, from where it last said
-     *  it was, while it stands still. */
-    heard(serial, drone, m) {
-      const a = all[serial]; if (!a || !a.at || !Number.isFinite(drone.lat) || !Number.isFinite(drone.lon)) return;
+    /** It heard a drone at this place: `m` metres away as it measured that itself, in a flight last heard at `at`, or, just now, from where
+     *  it last said it was: a while ago if it stands still, seconds ago on the move. */
+    heard(serial, drone, m, at) {
+      const a = all[serial]; if (!a || !a.at || !Number.isFinite(drone.lat) || !Number.isFinite(drone.lon) || at < (a.spot || a).at) return;
       const d = metres(a, drone);
-      if (m == null ? !a.still || Date.now() - a.at > 180000 || d > 65000 : Math.abs(d - m) > SPOT_M) return;
+      if (m == null ? Date.now() - a.at > (a.still ? 180000 : FRESH_MS) || d > 65000 : Math.abs(d - m) > SPOT_M) return;
       if (d > (this.far(serial) || 0)) { a.own = [Math.round(m == null ? d : m), Date.now()]; save(); }
     },
     far(serial) { const a = all[serial] || {}; return Math.max(a.cloud || 0, a.own && Date.now() - a.own[1] < RANGE_MS ? a.own[0] : 0) || null; },
@@ -65,7 +65,7 @@ window.RIDplace = (function () {
 })();
 window.RIDmine = (function () {
   const { esc, haptic, state } = window.RIDset, set = window.RIDset, $ = q => document.querySelector(q);
-  const LIST_MS = 60000, MOVE_MS = 10000, MOVE_M = 25, WAIT_MS = 3000, BEEP_TRIES = 16, PLACE_TRIES = 11, OLD_MS = 600000, ROWS = 2;   // ROWS: how many the first page of Settings shows
+  const LIST_MS = 60000, MOVE_MS = 10000, MOVE_M = 25, WAIT_MS = 3000, BEEP_TRIES = 16, PLACE_TRIES = 11, OLD_MS = 600000, ROWS = 2;   // ROWS: how many the menu shows
   const SETTINGS = { led_pct: ['Light brightness', 'Dim', 'Bright'], buzzer_pct: ['Buzzer loudness', 'Quiet', 'Loud'], beep_new: ['Beep on a new drone'] };
   const NO_PLAN = 'This account has no cloud plan. Without one a drone detector sends nothing to the cloud, so it can only be seen and changed on a phone connected to it.';
   const NOT_YOU = 'Only an owner or admin of this account can change its drone detectors.';
@@ -323,7 +323,7 @@ window.RIDmine = (function () {
     let h = '';
     if (canHide(x)) h += `<label class="set"><div><div class="set-name">Show its drones</div><div class="set-sub">Off keeps its drones off your map and out of this phone’s alerts. It still saves its flights.</div></div><input type="checkbox" data-dd-live="${esc(x.serial)}"${RIDlive.off(x.serial) ? '' : ' checked'}><span class="sw"></span></label>`;
     if (canPlace(x)) h += `<label class="set"><div><div class="set-name">Show its location</div><div class="set-sub">${placeLine(x)}</div></div><input type="checkbox" data-dd-place="${esc(x.serial)}"${RIDplace.on(x.serial) ? ' checked' : ''}><span class="sw"></span></label>`;
-    if (canPlace(x) && RIDplace.get(x.serial).at) { const m = RIDplace.far(x.serial); h += `<div class="set set-static"><div><div class="set-name">Farthest drone heard</div><div class="set-sub">From where it is now, in the last 30 days</div></div><div class="dd-value">${m ? RIDplace.say(m) : 'None yet'}</div></div>`; }
+    if (canPlace(x) && RIDplace.get(x.serial).at) { const m = RIDplace.far(x.serial); h += `<div class="set set-static"><div><div class="set-name">Farthest drone heard</div><div class="set-sub">From where it is now. It starts again when it moves.</div></div><div class="dd-value">${m ? RIDplace.say(m) : 'None yet'}</div></div>`; }
     if (x.serial) h += `<button class="set go" data-dd="past"><div><div class="set-name">Past flights</div><div class="set-sub">${x.acct && hasPlan() ? 'What it heard, also with no phone near it' : 'What it heard while connected to this phone'}</div></div>${CHEV}</button>`;
     if (linked(x)) { const w = (x.link.wifiList || {}).connected; h += `<button class="set go" data-dd="wifi"><div><div class="set-name">Wi-Fi</div><div class="set-sub">${w ? `Connected to ${esc(w)}` : 'Join it to a network'}</div></div>${CHEV}</button>`; }
     if (x.link) h += softwareHtml(x);
@@ -342,17 +342,40 @@ window.RIDmine = (function () {
     if (bt ? !fixed(bt) : c.noFix) return 'No GPS position right now. It needs a clear view of the sky.' + was;
     return p.at ? `On your map, as of ${ago(p.at)}.` : c.quiet ? 'It hasn’t said where it is yet. This phone keeps asking.' : 'Asking it where it is…';
   }
+  // ---------- right after pairing: the way to its drones from anywhere, one step at a time (plan-12)
+  let offer = '';   // the one paired a moment ago, until "Not now" or until every step is done
+  const OK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+  /** The step it is at: 0 sign in, 1 add it, 2 choose a plan. -1: nothing here for this user to do. */
+  function nextStep(x) {
+    if (!cloud || !x.link || x.link.addr !== offer) return -1;
+    if (!signedIn()) return 0;
+    if (!canChange()) return -1;
+    return !x.acct ? 1 : !hasPlan() && cloud.choosePlan() && !cloud.planOn() ? 2 : -1;
+  }
+  function nextHtml(x) {
+    const at = nextStep(x); if (at < 0) return '';
+    const steps = ['Sign in', 'Add it', ...(signedIn() && hasPlan() ? [] : ['Cloud plan'])], later = btn('later', 'Not now');
+    const row = steps.map((s, i) => `<li class="${i < at ? 'done' : i === at ? 'on' : ''}"${i === at ? ' aria-current="step"' : ''}><i>${i < at ? OK : i + 1}</i>${s}</li>`).join('');
+    const body = at === 1 ? addHtml(x, later)
+      : at ? `<div class="set-sub">It’s in your account. The last step is a cloud plan. The next page shows what it gives you and what it costs.</div>${buttons(btn('plan', 'Choose a plan', 'primary'), later)}`
+      : `<div class="set-sub">It’s paired, and this phone gets its drones whenever it is near. With an account and a cloud plan you also see them from anywhere.</div>${buttons(btn('signin', 'Sign in', 'primary'), later)}`;
+    return card(`<form class="set-key" data-dd-form="mine"><div class="set-name">See its drones from anywhere</div><ol class="nx">${row}</ol>${body}</form>`);
+  }
+  /** Putting a paired one in the account, with what stands in the way of it. */
+  function addHtml(x, more = '') {
+    if (!ui.all) return ui.note ? bad(ui.note) + buttons(btn('again', 'Try again'), more) : '<div class="set-sub">Looking…</div>';
+    if (!x.serial) return `<div class="set-sub">Not in your account. You can add it here once it has connected to this phone.</div>${buttons(more)}`;
+    return `<div class="set-sub">Not in your account. Add it to see what it hears from anywhere. The code is printed on its label, next to the QR code.</div>${codeField()}${bad(say.code)}
+        <div class="set-buttons"><button class="btn primary"${say.busy ? ' disabled' : ''}>${say.busy === 'add' ? 'Adding…' : more ? 'Add it' : 'Add it to your account'}</button>${more}</div>`;
+  }
   function accountHtml(x) {
     let h = '';
-    if (cloud) {
+    if (cloud && nextStep(x) < 0) {
       let t;
       if (!signedIn()) t = signInHtml('Sign in to add it to your account and see what it hears from anywhere.');
       else if (x.acct) t = `<div class="set-sub">${!hasPlan() ? NO_PLAN + choosePlan() : canChange() ? 'In your account. Everyone in the account sees what it hears, from anywhere.' : `In your account. ${NOT_YOU}`}</div>`;
-      else if (!ui.all) t = ui.note ? bad(ui.note) + buttons(btn('again', 'Try again')) : '<div class="set-sub">Looking…</div>';
-      else if (!canChange()) t = '<div class="set-sub">Not in your account. An owner or admin of this account can add it.</div>';
-      else if (!x.serial) t = '<div class="set-sub">Not in your account. You can add it here once it has connected to this phone.</div>';
-      else t = `<div class="set-sub">Not in your account. Add it to see what it hears from anywhere. The code is printed on its label, next to the QR code.</div>${codeField()}${bad(say.code)}
-        <div class="set-buttons"><button class="btn primary"${say.busy ? ' disabled' : ''}>${say.busy === 'add' ? 'Adding…' : 'Add it to your account'}</button></div>`;
+      else if (ui.all && !canChange()) t = '<div class="set-sub">Not in your account. An owner or admin of this account can add it.</div>';
+      else t = addHtml(x);
       h += card(`<form class="set-key" data-dd-form="mine"><div class="set-name">Your account</div>${t}</form>`);
     }
     if (!x.link && phone()) h += card(`<div class="set-key"><div class="set-name">This phone</div><div class="set-sub">Not paired. Pair it to get its drones over Bluetooth, with no cell signal.</div>${buttons(btn('add', 'Pair it with this phone'))}</div>`);
@@ -360,7 +383,7 @@ window.RIDmine = (function () {
   }
 
   const PARTS = { main: [['#my-detectors', mainHtml]], mine: [['#mine-list', mineHtml]], add: [['#add-pair', pairHtml], ['#add-code', codeHtml]],
-    hh: [['#hh-top', topHtml], ['#hh-settings', settingsHtml], ['#hh-more', moreHtml], ['#hh-account', accountHtml],
+    hh: [['#hh-top', topHtml], ['#hh-next', nextHtml], ['#hh-settings', settingsHtml], ['#hh-more', moreHtml], ['#hh-account', accountHtml],
       ['#hh-delete', x => mayDelete(x) ? buttons(btn('delete', 'Delete this drone detector', say.busy === 'delete' ? 'danger off' : 'danger')) : '']] };
   let onPage = '';
   function draw() {
@@ -368,7 +391,7 @@ window.RIDmine = (function () {
     if (page !== onPage) turned(page);
     if (page === 'hh' && !x) { if (!signedIn() || ui.all || ui.note) set.back(); return; }   // deleted, here or on another phone
     if (x) set.title(x.name);
-    if (page === 'add' && pairing) { const l = paired().find(l => l.addr === pairing); if (l) { pairing = ''; return openOne(l.key, l.addr, true); } }
+    if (page === 'add' && pairing) { const l = paired().find(l => l.addr === pairing); if (l) { pairing = ''; offer = l.addr; return openOne(l.key, l.addr, true); } }
     for (const [box, html] of PARTS[page] || []) put($(box), html(x));
     drawWifi();
   }
@@ -562,7 +585,7 @@ window.RIDmine = (function () {
     rename, beep, delete: remove, connect: x => call('handheldConnect', x.link.addr), wifi: x => openWifi(x),
     past: x => { set.hide(); window.RIDpast.open({ by: x.serial, back: () => { set.show(); draw(); } }); },
     'upd-pick': x => call('hhUpdatePick', x.link.addr), 'upd-go': x => call('hhUpdateStart', x.link.addr), 'upd-cancel': x => call('hhUpdateCancel', x.link.addr),
-    plan: () => cloud.choosePlan()(),
+    plan: () => cloud.choosePlan()(), later() { offer = ''; },
     sw() { const n = Date.now(); taps = n - tapAt < 1500 ? taps + 1 : 1; tapAt = n; if (taps >= 5) files = true; },
   };
   box.addEventListener('click', e => {
@@ -673,11 +696,11 @@ window.RIDmine = (function () {
     /** For "Past flights" (app.js): the account's drone detectors, and the flights they sent to the cloud. */
     ready: () => signedIn() && hasPlan(), list: () => ui.all || [], load: loadList,
     flights: (serial, drone, before) => cloud.ask('drones.history', { limit: 100, ...(serial ? { serial } : {}), ...(drone ? { drone } : {}), ...(before ? { before } : {}) }),
-    track, paths: flightIds => cloud.ask('drones.paths', { flightIds }),
+    track, paths: (flightIds, near) => cloud.ask('drones.paths', { flightIds, ...(near ? { near } : {}) }),
     /** Signed out: nothing of the account stays on the screen or in memory. */
     forget() {
       for (const s of RIDplace.known()) if (!paired().some(l => l.serial === s)) RIDplace.drop(s);
-      heard.clear(); seek++; ui = fresh(); say = { note: '', beep: '', busy: '' }; turn++; asking++; hold = 0; draw();
+      heard.clear(); seek++; ui = fresh(); say = { note: '', beep: '', busy: '' }; turn++; asking++; hold = 0; offer = ''; draw();
     },
   };
 })();

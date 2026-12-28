@@ -11,7 +11,7 @@
     : host.endsWith('.github.io') ? null : CLOUD;         // the public web page replays made-up drones and has no account
   if (!cfg) return;
 
-  const POLL_S = 4, KEEP_S = 1800, ROUTINE_MS = 10000, OFFLINE_MS = 30000;
+  const POLL_S = 4, KEEP_S = 1800, ROUTINE_MS = 10000, OFFLINE_MS = 30000, HEARD_MS = 15000;
   const A = window.Android || null;
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const store = {
@@ -70,13 +70,14 @@
   }
   /** Nothing of an account stays behind: signed out, or no longer in it. */
   function clear() {
-    RIDmine.forget(); people.forget(); RIDnames.forget(); if (window.RIDpast) RIDpast.forget();
+    RIDmine.forget(); people.forget(); RIDnames.forget(); RIDareas.forget(); RIDalerts.forget(); if (window.RIDpast) RIDpast.forget();   // property lines are public records, so those stay
     for (const s of RIDlive.list()) RIDlive.set(s, true);   // there is no list any more to switch one back on in
     me = null; plan = null; drones = new Map(); since = 0; seq++; plans.changed();
   }
   function forget() {
     clear(); plans.forget(); phone.off();
     acct = null; due = true; store.set(null); Object.assign(ui, { step: 'email', err: '', ok: '', session: '' }); leaving.forget();
+    RIDland.changed();
   }
   async function signOut() {
     const refresh = acct.refresh;
@@ -127,7 +128,7 @@
         if (!on) { on = true; call('pushOn', ...(ios ? [cfg.api] : [])); }
         const address = call('pushAddress'), icon = call('iconStart');
         if (!address) return;
-        const it = { kind: ios ? 'iphone' : 'android', address, ...(icon && { icon }), detectorNews: news(), off: RIDlive.list().filter(s => /^[A-Z0-9-]{4,14}$/i.test(s)) }, what = JSON.stringify(it);
+        const it = { kind: ios ? 'iphone' : 'android', address, ...(icon && { icon }), detectorNews: news(), alerts: RIDalerts.choice(), off: RIDlive.list().filter(s => /^[A-Z0-9-]{4,14}$/i.test(s)) }, what = JSON.stringify(it);
         if (what === sent.what && Date.now() - sent.at < sent.wait) return;
         const now = sent = { what, at: Date.now(), wait: 600000 };   // no answer: again in 10 minutes
         let used = [];   // how the app did here on its last days: sent along, never a reason to send
@@ -155,7 +156,8 @@
     const next = new Map();
     for (const d of live.drones) {
       const was = drones.get(d.flightId), n = d.lat == null ? 0 : geoid(d.lat, d.lon);
-      if (d.farthest) RIDplace.heard(d.by.serial, d.farthest, d.farthest.m);
+      if (d.farthest) RIDplace.heard(d.by.serial, d.farthest, d.farthest.m, d.lastHeardAt);
+      if (live.now - d.lastHeardAt < HEARD_MS) RIDplace.heard(d.by.serial, d);   // one it already heard on the way here
       next.set(d.flightId, {
         by: d.by.name, from: d.by.serial, closest: d.closestM, points: was ? was.points : new Map(), n,
         d: {
@@ -212,15 +214,23 @@
     if (me && me.account !== now.account) clear();   // they joined another account, or were taken out of this one
     me = now; plan = now.plan ? 'yes' : 'no'; due = false;
     if (acct.role !== now.role) { acct.role = now.role; store.set(acct); }
-    RIDnames.sync({ ask, tell }, me, canChange());
-    people.changed(); plans.changed(); RIDmine.changed(); render();
+    for (const kept of [RIDnames, RIDareas]) kept.sync({ ask, tell }, me, canChange());
+    people.changed(); plans.changed(); RIDmine.changed(); RIDland.changed(now.parcelNames); render();
   }
+  /** One map square of property lines (parcels.js). */
+  async function square(x, y) {
+    const r = await fetch(`${cfg.api}/parcels/${x}/${y}`, { headers: { authorization: await token() }, signal: AbortSignal.timeout(30000), cache: 'no-store' });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.parcels) throw new Refused(j.full ? 'FULL' : 'HTTP' + r.status, j.message || 'HTTP ' + r.status);
+    return j;
+  }
+  RIDland.cloud({ square, signedIn: () => !!acct });
   const canChange = () => !acct || acct.role !== 'viewer';
   const people = RIDpeople({ ask, tell, me: () => me, look, esc });   // who is in the account (people.js)
   const plans = RIDplan({ me: () => me, esc });   // the cloud plan: choose, pay, turn off (plan.js)
   const leaving = RIDdeleteAccount({ ask, tell, email: () => acct && acct.email, esc,   // "Delete my account" (delete-account.js)
     gone() { const refresh = acct.refresh; forget(); Object.assign(ui, { email: '', ok: 'Your account is deleted.' }); render(); cognito('RevokeToken', { Token: refresh }).catch(() => { }); } });
-  RIDmine.cloud({ ask, tell, signedIn: () => !!acct, hasPlan: () => plan !== 'no', offline, canChange, look, choosePlan: () => me && plans.canPay() ? plans.open : null,   // "My drone detectors" (detectors.js)
+  RIDmine.cloud({ ask, tell, signedIn: () => !!acct, hasPlan: () => plan !== 'no', offline, canChange, look, choosePlan: () => me && plans.canPay() ? plans.open : null, planOn: () => plans.on(),   // "My drone detectors" (detectors.js)
     signIn(then) { document.querySelector('#settings [data-go="account"]').click(); after = then; } });
 
   const show = RID.onState;
@@ -249,7 +259,7 @@
   const card = document.createElement('div');
   card.className = 'set-card'; card.id = 'account';
   document.querySelector('#settings [data-page="account"]').append(card, plans.card, people.card, leaving.card);
-  const accountCard = document.getElementById('grp-account');   // on the first page of Settings
+  const accountCard = document.getElementById('grp-account');   // first in the menu
   accountCard.classList.remove('hidden');
   let after = null;   // signing in from a drone detector's page goes back to it
   accountCard.addEventListener('click', () => { after = null; leaving.forget(); if (acct) { due = true; poll(); people.load(); } });
@@ -266,13 +276,23 @@
   /** One switch for all the drone detectors in the account (manage-15), for who may change them. */
   const whereHtml = err => plan !== 'yes' || !me || typeof me.positionAuto !== 'boolean' || !canChange() ? '' : `<label class="set"><div><div class="set-name">Location updates</div><div class="set-sub">Your drone detectors send where they are by themselves, also with no app open. Only the newest place is kept. Off: only while someone in the account has the app open.</div>${err}</div><input type="checkbox" data-acct-where${me.positionAuto ? ' checked' : ''}${ui.busy ? ' disabled' : ''}><span class="sw"></span></label>`;
 
+  /** The letters on the round button: "pat.miller@…" is PM, "pat@…" is P. */
+  function initials(email) {
+    const parts = email.split('@')[0].split('+')[0].split(/[^\p{L}]+/u).filter(Boolean);
+    return ((parts[0] || email)[0] + (parts[1] || '').slice(0, 1)).toUpperCase();
+  }
+
   const newsOn = document.getElementById('news-on');
+  RIDalerts.onChange(() => { if (acct) phone.tell(); });
   newsOn.addEventListener('change', () => { phone.setNews(newsOn.checked); RIDset.haptic(); });
   function render() {
     document.getElementById('row-news').classList.toggle('hidden', !acct || !A); newsOn.checked = phone.news();
     const off = ui.busy ? ' disabled' : '', err = ui.err ? `<div class="set-sub" role="alert" style="margin-top:8px;color:var(--bad,#ef4444)">${esc(ui.err)}</div>` : ui.ok ? `<div class="hh-ok" role="status">${esc(ui.ok)}</div>` : '';
+    const invited = !!(acct && me && (me.invites || []).length);
+    for (const f of document.querySelectorAll('[data-face]')) { if (f.dataset.plain == null) f.dataset.plain = f.innerHTML; if (acct) f.textContent = initials(acct.email); else f.innerHTML = f.dataset.plain; f.classList.toggle('on', !!acct); }
+    RIDset.due('invite', invited);
     document.getElementById('acct-name').textContent = acct ? acct.email : 'Sign in';
-    document.getElementById('acct-sub').textContent = acct ? (me && (me.invites || []).length ? 'You have been added to an account' : 'Signed in') : 'See your drone detectors anywhere';
+    document.getElementById('acct-sub').textContent = acct ? (invited ? 'You have been added to an account' : 'Signed in') : 'See your drone detectors anywhere';
     if (acct) {
       card.innerHTML = `<div class="set-key"><div class="set-name">${esc(acct.email)}</div><div class="set-sub">${
         plan === 'no' ? 'Signed in' : 'The map also shows what your drone detectors hear, wherever they are.'

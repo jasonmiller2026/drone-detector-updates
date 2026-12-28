@@ -1,6 +1,6 @@
 /* Drone Detector - the account's cloud plan: choose one, pay, turn it off and on again (spec choose-a-plan.md).
    A PREVIEW. No payment company is behind it: paying charges nothing, nothing about it goes to the cloud, and what was
-   chosen is kept on this phone only. cloud.js makes it and puts its card under Settings › Account. */
+   chosen is kept on this phone only. cloud.js makes it and puts its card on the Account page. */
 'use strict';
 window.RIDplan = function ({ me, esc }) {
   const set = window.RIDset, KEY = 'rid.planPreview';
@@ -144,5 +144,5 @@ window.RIDplan = function ({ me, esc }) {
       draw();
     });
   }
-  return { card, changed: draw, open: openChoose, canPay: owner, forget() { try { localStorage.removeItem(KEY); } catch (e) { } } };
+  return { card, changed: draw, open: openChoose, canPay: owner, on: () => now().on, forget() { try { localStorage.removeItem(KEY); } catch (e) { } } };
 };

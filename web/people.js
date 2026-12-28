@@ -1,5 +1,5 @@
 /* Drone Detector - the people in the signed-in account: who can do what, adding and removing them, joining and leaving
-   (spec share-my-account.md). cloud.js makes it, puts its card under Settings › Account, and tells it when something changed. */
+   (spec share-my-account.md). cloud.js makes it, puts its card on the Account page, and tells it when something changed. */
 'use strict';
 window.RIDpeople = function ({ ask, tell, me, look, esc }) {
   const ROLES = {   // the least first, as they are offered; the last part follows "They" or "you"
@@ -91,7 +91,7 @@ window.RIDpeople = function ({ ask, tell, me, look, esc }) {
     change('people.add', { email: ui.email, role: ui.role }, async said => {
       ui.adding = false; await load();
       ui.ok = said && said.emailed ? `Added. We emailed ${ui.email} how to join.`
-        : `Added, but we didn’t email them. Tell them to open Drone Lookout and sign in as ${ui.email}. It asks them to join, under Settings › Account.`;
+        : `Added, but we didn’t email them. Tell them to open Drone Lookout and sign in as ${ui.email}. The app then asks them to join.`;
     });
   });
 

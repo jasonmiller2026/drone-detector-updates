@@ -1,5 +1,5 @@
 /* Drone Detector - "Delete my account" (spec my-data.md): says exactly what goes and what stays, and only then deletes.
-   cloud.js makes it, and puts its card last under Settings › Account. */
+   cloud.js makes it, and puts its card last on the Account page. */
 'use strict';
 window.RIDdeleteAccount = function ({ ask, tell, email, gone, esc }) {
   const card = document.createElement('div');
@@ -16,7 +16,7 @@ window.RIDdeleteAccount = function ({ ask, tell, email, gone, esc }) {
     const lines = whole ? list('This is deleted', [
       `Your sign-in, ${esc(email())}.`,
       n && `Your ${n === 1 ? 'drone detector leaves' : `${n} drone detectors leave`} the account and ${n === 1 ? 'stops' : 'stop'} sending to the cloud.`,
-      'Your past flights in the cloud, and the names you gave drones. Erasing them takes up to 2 days.',
+      'Your past flights in the cloud, the names you gave drones and the areas you drew. Erasing them takes up to 2 days.',
       plan && 'Your cloud plan.',
     ]) + list('This stays', [phone, backups]) : list('This is deleted', [`Your sign-in, ${esc(email())}. You stop seeing this account’s drone detectors.`])
       + list('This stays', ['The account, its drone detectors and its past flights, for the other people in it.', phone, backups]);

@@ -889,6 +889,7 @@ html, body { font-family: Inter, system-ui, -apple-system, Roboto, sans-serif; f
 .off-note.bell svg { flex: none; width: 19px; height: 19px; color: var(--warn); } .off-note.bell b { flex: 1; font-weight: 600; }
 [data-theme="light"] .off-note span { color: var(--brand); }
 .rp-note { color: var(--muted); font-size: 13px; line-height: 1.5; padding: 6px 4px 10px; }
+.rp-sum { margin: 10px 0 2px; padding: 12px 14px; border-radius: 14px; font-size: 15px; line-height: 1.45; background: rgba(185, 163, 255, .13); box-shadow: inset 0 0 0 1px rgba(185, 163, 255, .3); }
 /* "Show all flights on map": the switch, the dot in each row (its line's color), the picked row and the bar on the map */
 .past-all { margin-top: 8px; padding: 10px 2px 4px; border-top: 1px solid var(--line); border-bottom: 0; }
 .rp-dot { flex: none; width: 16px; height: 16px; margin: 0 6px 0 4px; border-radius: 50%; background: var(--dc); box-shadow: 0 0 0 1.5px rgba(5, 8, 12, .55); }
@@ -898,6 +899,17 @@ html, body { font-family: Inter, system-ui, -apple-system, Roboto, sans-serif; f
 .pa-key .rp-dot { width: 10px; height: 10px; margin: 0 6px 0 0; box-shadow: none; } .pa-key .rp-dot.none { margin-left: 14px; box-shadow: inset 0 0 0 2px var(--dc); }
 .rp-row.picked { box-shadow: inset 0 0 0 2px #fff; }
 [data-theme="light"] .rp-row.picked { box-shadow: inset 0 0 0 2px #0f172a; }
+/* "Export as PDF": the button under the filters, the bar that stays on top while flights are picked, and each row's tick */
+.sh-section.rp-dayhead:has(.pk-open) { margin-bottom: 14px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.pk-open { flex: none; min-height: 40px; height: 40px; padding: 0 14px; font-size: 14px; margin: -9px 0; }
+.pk-bar { position: sticky; top: 0; z-index: 3; display: flex; gap: 10px; align-items: center; padding: 2px 0 10px; }
+.pk-bar .btn { min-height: 46px; }
+.pk-say { flex: 2; min-width: 0; height: 46px; position: relative; overflow: hidden; border-radius: 999px; background: rgba(255,255,255,.08); display: flex; align-items: center; justify-content: center; font-size: 15px; font-weight: 600; }
+.pk-say span { position: relative; z-index: 1; } .pk-say i { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(var(--brand-rgb),.45); transition: width .3s; }
+[data-theme="light"] .pk-say { background: rgba(15,23,42,.07); }
+.pk-tick { flex: none; width: 28px; height: 28px; margin-left: 8px; border-radius: 50%; display: grid; place-items: center; box-shadow: inset 0 0 0 2px var(--muted); }
+.pk-tick.on { background: var(--brand); color: #1c0b07; box-shadow: none; } .pk-tick svg { width: 19px; height: 19px; }
+.rp-row.pk-out > :not(.pk-tick) { opacity: .5; }
 .all-bar { position: absolute; z-index: 9; left: 12px; top: calc(var(--safe-top) + 76px); max-width: calc(100% - 96px); display: flex; align-items: center; border-radius: 20px; }
 .all-bar.glass { background: rgba(12, 15, 22, .88); }
 .wind:not(.hidden) ~ .all-bar { top: calc(var(--safe-top) + 132px); } .net-chip:not(.hidden) ~ .all-bar { top: calc(var(--safe-top) + 174px); }
@@ -905,6 +917,18 @@ html, body { font-family: Inter, system-ui, -apple-system, Roboto, sans-serif; f
 #all-text { min-width: 0; padding: 0 2px 0 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #all-x { flex: none; width: 42px; display: grid; place-items: center; } #all-x svg { width: 17px; height: 17px; }
 [data-theme="light"] .all-bar.glass { background: rgba(255, 255, 255, .92); }
+
+/* drawing an area (areas.js): the map, the layers and location buttons, and this bar */
+.draw-bar { position: absolute; z-index: 16; left: 8px; right: 8px; bottom: var(--card-low); padding: 14px 16px 16px; border-radius: var(--radius); }
+.draw-t { font-size: 17px; font-weight: 750; font-variant-numeric: tabular-nums; } .draw-s { margin-top: 3px; font-size: 13.5px; color: var(--muted); }
+.draw-bar .set-buttons { margin-top: 12px; }
+body.drawing :is(#top, #cam3d, #wind, #net-chip, #all-bar, #controls .ctl:not(#btn-layers):not(#btn-locate)) { display: none; }
+body.drawing :is(#sheet, #sheet-blur) { visibility: hidden; }   /* still measured: Google's credits stand under it */
+body.drawing :is(.maplibregl-marker, .maplibregl-marker *) { pointer-events: none; }
+body.drawing .maplibregl-canvas-container { cursor: crosshair; }
+.ar-ico { width: 32px; height: 32px; flex: none; margin-right: 12px; } .ar-ico polygon { fill: rgba(185, 163, 255, .22); stroke: #b9a3ff; stroke-width: 1.8; stroke-linejoin: round; }
+[data-theme="light"] .ar-ico polygon { fill: rgba(112, 72, 232, .14); stroke: #7048e8; }
+.ar-none { padding: 4px 0 10px; }
 
 /* 3D (2026-11-11): the detailed drone icon floats at the drone's height, tilted with the map (the block model is gone) */
 .m-drone.flat .dwrap { display: block; transition: none; transform-origin: 50% 50%; filter: drop-shadow(0 10px 8px rgba(0, 0, 0, .55)); }
@@ -982,6 +1006,13 @@ body.is-3d #controls .c3d { display: grid; }
 .dd-gap { margin: 12px 2px; }
 #account .btn, #people .btn, #delete-account .btn, #plan .btn { flex: auto; padding: 0 14px; }
 /* The cloud plan (plan.js) */
+.nx { display: flex; gap: 6px; margin: 12px 0 10px; padding: 0; list-style: none; }   /* the steps right after pairing (plan-12) */
+.nx li { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 5px; position: relative; font-size: 12.5px; color: var(--muted); }
+.nx li + li::before { content: ''; position: absolute; top: 12px; right: calc(50% + 17px); width: calc(100% - 28px); height: 2px; border-radius: 1px; background: var(--line); }
+.nx i { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--line); font: 600 12.5px/1 inherit; font-style: normal; }
+.nx .on, .nx .done { color: var(--text); } .nx .on i { border-color: var(--dc); background: var(--dc); color: #fff; }
+.nx .done i { border-color: var(--ok); background: var(--ok); } .nx .done + li::before { background: var(--ok); }
+.nx svg { width: 15px; height: 15px; fill: none; stroke: #fff; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 .plan-preview { display: flex; align-items: center; gap: 9px; margin-top: 12px; font-size: 12.5px; line-height: 1.4; color: var(--muted); }
 .plan-preview .chip { flex: none; margin: 0; }
 #plan-choose .del-list { margin: 8px 0 10px; }
@@ -1070,7 +1101,7 @@ body.is-3d #controls .c3d { display: grid; }
 
 /* phone held sideways: the panel leaves the map buttons on the right free */
 @media (orientation: landscape) and (max-height: 500px) {
-  #sheet, #sheet-blur { right: auto; width: min(440px, 56%); }
+  #sheet, #sheet-blur, .draw-bar { right: auto; width: min(440px, 56%); }
   body.is-3d #controls .ctl { height: 42px; }   /* all seven 3D buttons fit */
 }
 
@@ -1089,3 +1120,24 @@ svg.signal { width: 16px; height: 16px; vertical-align: -3px; color: var(--text)
 @media (max-width: 399px) { #st-text { font-size: 12px; } }
 #row-usb, #row-alerts { cursor: default; }
 #row-usb .btn, #row-alerts .btn { flex: none; height: 38px; padding: 0 14px; font-size: 13.5px; }
+
+/* ---------------------------------------------------------------- the round button with your initials, and the menu behind it (see-26) */
+.face { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-size: 16px; font-weight: 750; letter-spacing: .02em; line-height: 1; color: var(--text); }
+.face svg { width: 24px; height: 24px; }
+.face.on { color: #fff; background: radial-gradient(circle at 32% 26%, var(--brand-hi), var(--brand) 58%, #c9470c); box-shadow: inset 0 1px 1px rgba(255,255,255,.5), 0 2px 8px rgba(var(--brand-rgb), .35); }
+.face.big { width: 52px; height: 52px; font-size: 20px; flex: none; }
+.set > .face.big { flex: none; }
+.face.big:not(.on) { background: rgba(255,255,255,.08); box-shadow: inset 0 0 0 1px var(--line); }
+[data-theme="light"] .face.big:not(.on) { background: rgba(15,23,42,.06); }
+.face.big svg { width: 28px; height: 28px; }
+.due { position: absolute; top: 1px; right: 1px; width: 14px; height: 14px; border-radius: 50%; background: #ef4444; border: 2px solid #fff; }
+.me-card, .menu-rows { padding-top: 4px; }
+.me-card > .set { min-height: 76px; }
+#settings .me-card .set-name { font-size: 17px; }
+.go-ico { width: 26px; height: 26px; flex: none; color: var(--brand-hi); }
+[data-theme="light"] .go-ico { color: var(--brand-dk); }
+.menu-rows > .set { gap: 14px; }
+.set-page > .set-card > .set.go { min-height: 64px; }
+/* ---- what alerts you */
+.way { width: 100%; text-align: left; }
+.way.on .radio { border-color: var(--brand); background: radial-gradient(circle, var(--brand) 0 5px, transparent 6px); }
