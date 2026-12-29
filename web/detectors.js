@@ -24,14 +24,27 @@ window.RIDlive = (function () {
 /** The drone detectors whose location shows on this phone's map (manage-13: all but the ones switched off here), by serial number, each with its name and the last place
  *  it gave: { name, lat, lon, at, acc }. Kept on the phone, so the map opens on them at once, also with no signal. `spot`: where it has been standing, and since when.
  *  `phone`: that is where a phone next to it was, for want of GPS (manage-17), and `acc` how far from there it can be.
- *  How far away it heard a drone from there (manage-14): `cloud`, what the cloud counts, and `own`: [metres, when], what this phone saw. Both go when it moves. */
+ *  How far away it heard a drone from there (manage-14): `cloud`, what the cloud counts, and `heard`: [metres, when], what this phone saw. Both go when it moves. */
 window.RIDplace = (function () {
   const KEY = 'rid.places', OFF = 'rid.placesOff', SPOT_M = 300, STILL_MS = 45000, FRESH_MS = 12000, SAVE_MS = 10000, GONE_MS = 60000, RANGE_MS = 30 * 86400000, rad = Math.PI / 180;
   const metres = (a, b) => 12742017.6 * Math.asin(Math.min(1, Math.sqrt(Math.sin((b.lat - a.lat) * rad / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin((b.lon - a.lon) * rad / 2) ** 2)));
   const GOOD_M = 50, GOING_M = 100, good = (acc, most = GOOD_M) => acc > 0 && acc <= most;   // the GPS says it is this near or nearer
   let all = {}, off = [], savedAt = 0, unsaved = false;
   try { all = JSON.parse(localStorage.getItem(KEY)) || {}; off = JSON.parse(localStorage.getItem(OFF)) || []; } catch (e) { }
+  for (const a of Object.values(all)) delete a.own;   // what app 0.2.40 and older kept: a drone that didn't know where it was could be in it
   const save = () => { savedAt = Date.now(); unsaved = false; try { if (Object.keys(all).length) localStorage.setItem(KEY, JSON.stringify(all)); else localStorage.removeItem(KEY); } catch (e) { } };
+  /** Whether a drone's position counts for how far away it was heard. On the ground a drone may not know yet where it is, and says it is miles away,
+   *  somewhere else in every message. So it counts only for a drone in the air, and only where it can have flown to since its message before: up to
+   *  100 m/s, and 100 m for what GPS is off, within two minutes. The cloud does the same (`counts`, cloud/src/flights.ts). */
+  const said = new Map();
+  function sure(serial, d) {
+    const key = serial + ' ' + (d.droneId || d.serial || d.mac || d.id), at = d.lastHeardAt || d.lastSeen * 1000, was = said.get(key);
+    if (was && was.at === at) return was.sure;
+    const ms = was ? Math.abs(at - was.at) : NaN, inTheAir = d.height == null && d.speed == null ? true : !!(d.height || d.speed);
+    const yes = inTheAir && ms <= 120000 && metres(was, d) <= 100 + ms / 10;
+    said.set(key, { lat: d.lat, lon: d.lon, at, sure: yes });
+    return yes;
+  }
   const keepOff = () => { try { if (off.length) localStorage.setItem(OFF, JSON.stringify(off)); else localStorage.removeItem(OFF); } catch (e) { } };
   return {
     metres, good, sure: (acc, going) => good(acc, going ? GOING_M : GOOD_M), on: serial => serial in all, list: () => Object.keys(all), get: serial => all[serial] || {},
@@ -50,7 +63,7 @@ window.RIDplace = (function () {
       if (!(p.at > (a.at || 0) + (p.byPhone && was ? GONE_MS : sure && a.phone ? -GONE_MS : 0)) || (a.phone && !p.byPhone && !sure)) return;
       if (a.at && !p.byPhone && !sure && (a.acc === undefined || good(a.acc) || !((p.acc || Infinity) <= (a.acc || Infinity)))) return;
       const s = a.spot || a;
-      if (!s.at || p.moving || metres(s, p) > SPOT_M) { a.spot = { lat: p.lat, lon: p.lon, at: p.at }; delete a.cloud; delete a.own; }   // another spot: what it heard from the last one doesn't count
+      if (!s.at || p.moving || metres(s, p) > SPOT_M) { a.spot = { lat: p.lat, lon: p.lon, at: p.at }; delete a.cloud; delete a.heard; }   // another spot: what it heard from the last one doesn't count
       else if (!a.spot) a.spot = { lat: a.lat, lon: a.lon, at: a.at };
       a.still = p.at - a.spot.at >= STILL_MS;
       Object.assign(a, { lat: p.lat, lon: p.lon, at: p.at, acc: p.acc || null }); if (p.byPhone) a.phone = 1; else delete a.phone; unsaved = true;
@@ -67,14 +80,15 @@ window.RIDplace = (function () {
     /** What the cloud counts since it came to this place, at most 30 days, or hears right now while it is on the move. */
     count(serial, m) { const a = all[serial]; if (a && a.at && (a.cloud || null) !== m) { if (m) a.cloud = m; else delete a.cloud; save(); } },
     /** It heard a drone at this place: `m` metres away as it measured that itself, in a flight last heard at `at`, or, just now, from where
-     *  it last said it was: a while ago if it stands still, seconds ago on the move. */
+     *  it last said it was: a while ago if it stands still, seconds ago on the move. Then it has to be a position that counts, too. */
     heard(serial, drone, m, at) {
-      const a = all[serial]; if (!a || !a.at || !Number.isFinite(drone.lat) || !Number.isFinite(drone.lon) || at < (a.spot || a).at) return;
+      if (!Number.isFinite(drone.lat) || !Number.isFinite(drone.lon) || (m == null && !sure(serial, drone))) return;
+      const a = all[serial]; if (!a || !a.at || at < (a.spot || a).at) return;
       const d = metres(a, drone);
       if (m == null ? Date.now() - a.at > (a.still ? 180000 : FRESH_MS) || d > 65000 : Math.abs(d - m) > SPOT_M) return;
-      if (d > (this.far(serial) || 0)) { a.own = [Math.round(m == null ? d : m), Date.now()]; save(); }
+      if (d > (this.far(serial) || 0)) { a.heard = [Math.round(m == null ? d : m), Date.now()]; save(); }
     },
-    far(serial) { const a = all[serial] || {}; return Math.max(a.cloud || 0, a.own && Date.now() - a.own[1] < RANGE_MS ? a.own[0] : 0) || null; },
+    far(serial) { const a = all[serial] || {}; return Math.max(a.cloud || 0, a.heard && Date.now() - a.heard[1] < RANGE_MS ? a.heard[0] : 0) || null; },
     say: m => m * 3.28084 < 1000 ? Math.round(m * 3.28084) + ' ft' : (m / 1609.344).toFixed(1) + ' mi',
     name(serial, name) { const a = all[serial]; if (a && a.name !== name) { a.name = name; save(); } },
   };
