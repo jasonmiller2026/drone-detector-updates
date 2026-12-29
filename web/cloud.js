@@ -231,7 +231,7 @@
   const plans = RIDplan({ me: () => me, esc });   // the cloud plan: choose, pay, turn off (plan.js)
   const leaving = RIDdeleteAccount({ ask, tell, email: () => acct && acct.email, esc,   // "Delete my account" (delete-account.js)
     gone() { const refresh = acct.refresh; forget(); Object.assign(ui, { email: '', ok: 'Your account is deleted.' }); render(); cognito('RevokeToken', { Token: refresh }).catch(() => { }); } });
-  RIDmine.cloud({ ask, tell, signedIn: () => !!acct, hasPlan: () => plan !== 'no', offline, canChange, look, choosePlan: () => me && plans.canPay() ? plans.open : null, planOn: () => plans.on(),   // "My drone detectors" (detectors.js)
+  RIDmine.cloud({ ask, tell, signedIn: () => !!acct, hasPlan: () => plan !== 'no', keepsPlaces: () => !!me && me.positionAuto === true, offline, canChange, look, choosePlan: () => me && plans.canPay() ? plans.open : null, planOn: () => plans.on(),   // "My drone detectors" (detectors.js)
     signIn(then) { document.querySelector('#settings [data-go="account"]').click(); after = then; } });
 
   const show = RID.onState;

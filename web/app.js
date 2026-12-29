@@ -1870,9 +1870,9 @@
       m.all = all;
       m.wide = all.reduce((a, b) => (b.far || 0) > (a.far || 0) ? b : a);
       const text = all.length > 2 ? `${all.length} drone detectors` : all.map(p => p.name + (p.old ? ` · ${p.old}` : '')).join(', ');
-      const lost = all.every(q => q.lost === p.lost) ? p.lost : '', far = all.length === 1 && p.far ? `Heard to ${RIDplace.say(p.far)}` : '';
-      const said = [text, lost, far].filter(Boolean).join('. ');
-      if (m.text !== said) { m.text = said; m.tag.innerHTML = esc(text) + (lost && `<small class="lost">${lost.replace(', ', ',<br>')}</small>`) + (far && `<small>${far}</small>`); m.el.setAttribute('aria-label', said); }
+      const lost = all.every(q => q.lost === p.lost) ? p.lost : '', from = all.every(q => q.from === p.from) ? p.from : '', far = all.length === 1 && p.far ? `Heard to ${RIDplace.say(p.far)}` : '';
+      const said = [text, lost, from, far].filter(Boolean).join('. ');
+      if (m.text !== said) { m.text = said; m.tag.innerHTML = esc(text) + (lost && `<small class="lost">${lost.replace(', ', ',<br>')}</small>`) + (from && `<small>${from}</small>`) + (far && `<small>${far}</small>`); m.el.setAttribute('aria-label', said); }
       m.el.classList.toggle('stale', !all.some(p => p.on));
       m.scan.classList.toggle('on', all.some(p => p.on));
     }
