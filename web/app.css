@@ -795,6 +795,7 @@ html, body { font-family: Inter, system-ui, -apple-system, Roboto, sans-serif; f
 .m-det.stale img { opacity: .6; filter: grayscale(.7) drop-shadow(0 2px 4px rgba(0,0,0,.6)); }
 .m-det.stale .tag { opacity: .75; }
 .m-det .tag small { display: block; font-size: 11px; font-weight: 600; line-height: 1.25; text-align: center; color: #86efac; }
+.m-det .tag small.lost { color: #fbbf24; }
 /* its radar: as wide as the farthest drone it has heard (manage-14); app.js sets the size and draws the ring on the map */
 .m-scan { z-index: 0; pointer-events: none; }
 .m-scan.over { display: none; }

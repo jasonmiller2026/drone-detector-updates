@@ -22,31 +22,34 @@ window.RIDlive = (function () {
   };
 })();
 /** The drone detectors whose location shows on this phone's map (manage-13: all but the ones switched off here), by serial number, each with its name and the last place
- *  it gave: { name, lat, lon, at }. Kept on the phone, so the map opens on them at once, also with no signal. `spot`: where it has been standing, and since when.
+ *  it gave: { name, lat, lon, at, acc }. Kept on the phone, so the map opens on them at once, also with no signal. `spot`: where it has been standing, and since when.
  *  How far away it heard a drone from there (manage-14): `cloud`, what the cloud counts, and `own`: [metres, when], what this phone saw. Both go when it moves. */
 window.RIDplace = (function () {
   const KEY = 'rid.places', OFF = 'rid.placesOff', SPOT_M = 300, STILL_MS = 45000, FRESH_MS = 12000, SAVE_MS = 10000, RANGE_MS = 30 * 86400000, rad = Math.PI / 180;
   const metres = (a, b) => 12742017.6 * Math.asin(Math.min(1, Math.sqrt(Math.sin((b.lat - a.lat) * rad / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin((b.lon - a.lon) * rad / 2) ** 2)));
+  const GOOD_M = 50, GOING_M = 100, good = (acc, most = GOOD_M) => acc > 0 && acc <= most;   // the GPS says it is this near or nearer
   let all = {}, off = [], savedAt = 0, unsaved = false;
   try { all = JSON.parse(localStorage.getItem(KEY)) || {}; off = JSON.parse(localStorage.getItem(OFF)) || []; } catch (e) { }
   const save = () => { savedAt = Date.now(); unsaved = false; try { if (Object.keys(all).length) localStorage.setItem(KEY, JSON.stringify(all)); else localStorage.removeItem(KEY); } catch (e) { } };
   const keepOff = () => { try { if (off.length) localStorage.setItem(OFF, JSON.stringify(off)); else localStorage.removeItem(OFF); } catch (e) { } };
   return {
-    metres, on: serial => serial in all, list: () => Object.keys(all), get: serial => all[serial] || {},
+    metres, good, on: serial => serial in all, list: () => Object.keys(all), get: serial => all[serial] || {},
     set(serial, on, name) { this.drop(serial); if (on) { all[serial] = { name }; save(); } else { off.push(serial); keepOff(); } },
     /** One this phone knows of: on the map, unless it was switched off here. */
     add(serial, name) { if (serial in all || off.includes(serial)) return; all[serial] = { name }; save(); },
     /** Gone from this phone and the account: added again later, it starts on the map again. */
     drop(serial) { if (serial in all) { delete all[serial]; save(); } if (off.includes(serial)) { off = off.filter(s => s !== serial); keepOff(); } },
     known: () => [...Object.keys(all), ...off],
-    /** The newest answer counts, whichever way it came. `p.moving`: on the move, as the cloud says. */
+    /** The newest answer counts, whichever way it came, but a rough one never takes the place of a good one (manage-16). `p.moving`: on the move, as the cloud says.
+     *  `p.going`: likewise, over Bluetooth. Then a poorer one will do. */
     put(serial, p) {
       const a = all[serial]; if (!a || !Number.isFinite(p.lat) || !Number.isFinite(p.lon) || !(p.at > (a.at || 0))) return;
+      if (a.at && !good(p.acc, p.moving || p.going ? GOING_M : GOOD_M) && (a.acc === undefined || good(a.acc) || !((p.acc || Infinity) <= (a.acc || Infinity)))) return;
       const s = a.spot || a;
       if (!s.at || p.moving || metres(s, p) > SPOT_M) { a.spot = { lat: p.lat, lon: p.lon, at: p.at }; delete a.cloud; delete a.own; }   // another spot: what it heard from the last one doesn't count
       else if (!a.spot) a.spot = { lat: a.lat, lon: a.lon, at: a.at };
       a.still = p.at - a.spot.at >= STILL_MS;
-      Object.assign(a, { lat: p.lat, lon: p.lon, at: p.at }); unsaved = true;
+      Object.assign(a, { lat: p.lat, lon: p.lon, at: p.at, acc: p.acc || null }); unsaved = true;
       if (Math.abs(Date.now() - savedAt) > SAVE_MS) save();   // on the move there is a new place every second
     },
     flush() { if (unsaved) save(); },
@@ -67,7 +70,7 @@ window.RIDplace = (function () {
 })();
 window.RIDmine = (function () {
   const { esc, haptic, state } = window.RIDset, set = window.RIDset, $ = q => document.querySelector(q);
-  const LIST_MS = 60000, WAIT_MS = 3000, BEEP_TRIES = 16, OLD_MS = 600000, ROWS = 2;   // ROWS: how many the menu shows
+  const LIST_MS = 60000, WAIT_MS = 3000, BEEP_TRIES = 16, OLD_MS = 600000, LOST_SHOW_MS = 60000, ROWS = 2;   // ROWS: how many the menu shows
   // How often each is asked where it is, on the go and standing still (manage-13). Over Bluetooth again only after its answer, or LOST_MS without one.
   // Through the cloud: how long to the next look after an answer, or while one is on its way (the cloud asks a drone detector every 5 s or 30 s at most).
   const NEAR_MS = { go: 900, still: 5000 }, LOST_MS = 10000, HOLD_MS = 3000, GO_M = 25, FAR_MS = { go: 3000, still: 15000, answer: 2000 }, FIRST_TRIES = 16, TRIES = 3;
@@ -348,10 +351,11 @@ window.RIDmine = (function () {
     return whereLine(x) + (sends ? ' It sends its location to your account by itself. Only the newest place is kept.' : '');
   }
   function whereLine(x) {
-    const p = RIDplace.get(x.serial), c = heard.get(x.serial) || {}, bt = linked(x) && x.link.position;
+    const p = RIDplace.get(x.serial), c = heard.get(x.serial) || {};
     const was = p.at ? ` The map shows where it was ${ago(p.at)}.` : '';
     if (!linked(x) && !viaCloud(x)) return p.at ? 'Not connected.' + was : 'It shows once the drone detector is connected.';
-    if (bt ? !fixed(bt) : c.noFix) return 'No GPS position right now. It needs a clear view of the sky.' + was;
+    const lost = gps(x);
+    if (lost) return `${lost === 'none' ? 'No' : 'Weak'} GPS signal right now. It needs a clear view of the sky.` + was;
     return p.at ? `On your map, as of ${ago(p.at)}.` : c.quiet ? 'It hasn’t said where it is yet. This phone keeps asking.' : 'Asking it where it is…';
   }
   // ---------- right after pairing: the way to its drones from anywhere, one step at a time (plan-12)
@@ -438,6 +442,18 @@ window.RIDmine = (function () {
   // ---------- where they are (manage-13): all but the ones switched off are asked while the app is open, over Bluetooth and through the cloud,
   //            every few seconds on the go. One that this phone hears over Bluetooth is left out of the looks through the cloud, but for one a minute.
   const heard = new Map(), asks = new Map(), went = new Map(), byPhone = new Set(), fixed = p => p.fix >= 2 && Number.isFinite(p.lat) && Number.isFinite(p.lon);
+  /** Over Bluetooth it is next to the phone. Farther off than a truck gets from the phone's own last spot, its GPS is wrong (manage-16). */
+  function nextToMe(p) {
+    const me = state().me; if (!me || !Number.isFinite(me.lat) || !Number.isFinite(me.lon)) return true;
+    return RIDplace.metres(me, p) <= 1000 + (me.acc || 0) + 50 * ((me.age || 0) + Math.abs(Date.now() / 1000 - p._t));
+  }
+  /** How its GPS does right now: 'none', no signal, 'weak', too little to trust, or '' (manage-16). */
+  function gps(x) {
+    const c = heard.get(x.serial) || {}, p = linked(x) && x.link.position;
+    if (p && !fixed(p)) return ((x.link.hb || {}).gnss || {}).fix >= 2 ? 'weak' : 'none';   // it has a fix, but doesn't trust it (cloud-17)
+    if (p) return RIDplace.good(p.h_acc_m) && nextToMe(p) ? '' : 'weak';
+    return c.noFix ? 'none' : c.weak ? 'weak' : '';
+  }
   let seek = 0;
   async function locate(tries = FIRST_TRIES, again = false) {
     const mine = ++seek, serials = RIDplace.list().filter(s => (!ui.all || ui.all.some(d => d.serial === s)) && !(again && byPhone.has(s))).slice(0, 500);
@@ -447,7 +463,7 @@ window.RIDmine = (function () {
     if (mine !== seek) return;
     for (const p of got) {
       if (!byPhone.has(p.serial)) RIDplace.put(p.serial, p);
-      RIDplace.count(p.serial, p.farthestM); heard.set(p.serial, { noFix: p.noFix, quiet: !p.waiting && !p.at });
+      RIDplace.count(p.serial, p.farthestM); heard.set(p.serial, { noFix: p.noFix, weak: !!p.weak, quiet: !p.waiting && !p.at });
     }
     draw();
     const far = got.filter(p => !byPhone.has(p.serial));
@@ -465,9 +481,10 @@ window.RIDmine = (function () {
       if (l.lastAck && l.lastAck.cmd === 'settings.set') setAck.set(l.addr, l.lastAck);
       if (canPlace({ serial: l.serial, link: l })) RIDplace.add(l.serial, l.name);
       if (!RIDplace.on(l.serial)) continue;
-      const p = l.position, at = p ? p._t * 1000 : 0, go = onTheMove(l.serial, p && fixed(p) ? p : null), up = l.state === 'approved';
-      if (p && fixed(p)) RIDplace.put(l.serial, { lat: p.lat, lon: p.lon, at });
-      if (up && p && fixed(p) && now - at < LOST_MS + NEAR_MS.still) here.add(l.serial);
+      const p = l.position, at = p ? p._t * 1000 : 0, right = !!p && fixed(p) && nextToMe(p), sure = right && RIDplace.good(p.h_acc_m);
+      const go = onTheMove(l.serial, sure ? p : null), up = l.state === 'approved';
+      if (right) RIDplace.put(l.serial, { lat: p.lat, lon: p.lon, at, acc: p.h_acc_m, going: go });
+      if (up && sure && now - at < LOST_MS + NEAR_MS.still) here.add(l.serial);
       const st = state(), by = 'handheld:' + l.key;
       for (const d of st.drones || []) if (!d.demo && d.src && d.src[by] && st.t - d.src[by].last < 5) RIDplace.heard(l.serial, d);
       const asked = asks.get(l.serial) || { at: 0 }, due = asked.t === at ? LOST_MS : go ? NEAR_MS.go : NEAR_MS.still;
@@ -483,12 +500,13 @@ window.RIDmine = (function () {
     RIDplace.set(serial, on, x ? x.name : ''); heard.delete(serial); asks.delete(serial); went.delete(serial);
     if (on) { nearby(); locate(); set.home(); }
   }
-  /** For the map: each one switched on, where it last said it was, and when (`at`). `old`: how long ago, once that is over 10 minutes. */
+  /** For the map: each one switched on, where it last said it was, and when (`at`). `old`: how long ago, once that is over 10 minutes, or 1 minute
+   *  with too little GPS signal to say where it is now, which `lost` then says (manage-16). */
   function places() {
     const by = new Map(every().map(x => [x.serial, x]));
     return RIDplace.list().sort().map(s => {
-      const p = RIDplace.get(s), x = by.get(s), late = Date.now() - p.at > OLD_MS;
-      return p.at ? { serial: s, name: x ? x.name : p.name || 'Drone detector', lat: p.lat, lon: p.lon, at: p.at, far: RIDplace.far(s), old: late ? ago(p.at) : '', on: x ? linked(x) || viaCloud(x) : !late } : null;
+      const p = RIDplace.get(s), x = by.get(s), age = Date.now() - p.at, late = age > OLD_MS, on = x ? linked(x) || viaCloud(x) : !late, g = x && on && age > LOST_SHOW_MS ? gps(x) : '';
+      return p.at ? { serial: s, name: x ? x.name : p.name || 'Drone detector', lat: p.lat, lon: p.lon, at: p.at, far: RIDplace.far(s), old: late || g ? ago(p.at) : '', on, lost: g && `Last known place, ${g === 'none' ? 'no' : 'weak'} GPS signal now` } : null;
     }).filter(Boolean);
   }
   /** The cloud may still say where one is: the map waits for that before it opens on the phone's own spot. */
