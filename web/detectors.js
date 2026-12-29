@@ -73,7 +73,7 @@ window.RIDmine = (function () {
   const LIST_MS = 60000, WAIT_MS = 3000, BEEP_TRIES = 16, OLD_MS = 600000, LOST_SHOW_MS = 60000, ROWS = 2;   // ROWS: how many the menu shows
   // How often each is asked where it is, on the go and standing still (manage-13). Over Bluetooth again only after its answer, or LOST_MS without one.
   // Through the cloud: how long to the next look after an answer, or while one is on its way (the cloud asks a drone detector every 5 s or 30 s at most).
-  const NEAR_MS = { go: 900, still: 5000 }, LOST_MS = 10000, HOLD_MS = 3000, GO_M = 25, FAR_MS = { go: 3000, still: 15000, answer: 2000 }, FIRST_TRIES = 16, TRIES = 3;
+  const NEAR_MS = { go: 900, still: 5000 }, LOST_MS = { go: 3000, still: 10000 }, HOLD_MS = 3000, GO_M = 25, FAR_MS = { go: 3000, still: 15000, answer: 2000 }, FIRST_TRIES = 16, TRIES = 3;
   const SETTINGS = { led_pct: ['Light brightness', 'Dim', 'Bright'], buzzer_pct: ['Buzzer loudness', 'Quiet', 'Loud'], beep_new: ['Beep on a new drone'] };
   const NO_PLAN = 'This account has no cloud plan. Without one a drone detector sends nothing to the cloud, so it can only be seen and changed on a phone connected to it.';
   const NOT_YOU = 'Only an owner or admin of this account can change its drone detectors.';
@@ -454,20 +454,20 @@ window.RIDmine = (function () {
     if (p) return RIDplace.good(p.h_acc_m) && nextToMe(p) ? '' : 'weak';
     return c.noFix ? 'none' : c.weak ? 'weak' : '';
   }
-  let seek = 0;
+  let seek = 0, driving = false;
   async function locate(tries = FIRST_TRIES, again = false) {
     const mine = ++seek, serials = RIDplace.list().filter(s => (!ui.all || ui.all.some(d => d.serial === s)) && !(again && byPhone.has(s))).slice(0, 500);
     if (!signedIn() || !hasPlan() || !serials.length || document.hidden) return;
     const next = (ms, tries = TRIES) => setTimeout(() => { if (mine === seek) locate(tries, true); }, ms);
-    let got; try { got = await cloud.tell('handhelds.locate', { serials }); } catch (e) { if (mine === seek) next(FAR_MS.still); return; }
+    let got; try { got = await cloud.tell('handhelds.locate', { serials }); } catch (e) { if (mine === seek) next(FAR_MS[driving ? 'go' : 'still']); return; }
     if (mine !== seek) return;
     for (const p of got) {
       if (!byPhone.has(p.serial)) RIDplace.put(p.serial, p);
       RIDplace.count(p.serial, p.farthestM); heard.set(p.serial, { noFix: p.noFix, weak: !!p.weak, quiet: !p.waiting && !p.at });
     }
     draw();
-    const far = got.filter(p => !byPhone.has(p.serial));
-    if (tries && far.some(p => p.waiting)) next(FAR_MS.answer, tries - 1); else next(far.some(p => p.going) ? FAR_MS.go : FAR_MS.still);
+    const far = got.filter(p => !byPhone.has(p.serial)); driving = far.some(p => p.going);
+    if (tries && far.some(p => p.waiting)) next(FAR_MS.answer, tries - 1); else next(driving ? FAR_MS.go : FAR_MS.still);
   }
   /** Over Bluetooth it doesn't say whether it is moving: it is for a minute after every 25 m. */
   function onTheMove(serial, p) {
@@ -484,10 +484,10 @@ window.RIDmine = (function () {
       const p = l.position, at = p ? p._t * 1000 : 0, right = !!p && fixed(p) && nextToMe(p), sure = right && RIDplace.good(p.h_acc_m);
       const go = onTheMove(l.serial, sure ? p : null), up = l.state === 'approved';
       if (right) RIDplace.put(l.serial, { lat: p.lat, lon: p.lon, at, acc: p.h_acc_m, going: go });
-      if (up && sure && now - at < LOST_MS + NEAR_MS.still) here.add(l.serial);
+      if (up && sure && now - at < LOST_MS.still + NEAR_MS.still) here.add(l.serial);
       const st = state(), by = 'handheld:' + l.key;
       for (const d of st.drones || []) if (!d.demo && d.src && d.src[by] && st.t - d.src[by].last < 5) RIDplace.heard(l.serial, d);
-      const asked = asks.get(l.serial) || { at: 0 }, due = asked.t === at ? LOST_MS : go ? NEAR_MS.go : NEAR_MS.still;
+      const asked = asks.get(l.serial) || { at: 0 }, due = (asked.t === at ? LOST_MS : NEAR_MS)[go ? 'go' : 'still'];
       if (!up || document.hidden || now - asked.at < due || now - held < HOLD_MS) continue;
       asks.set(l.serial, { at: now, t: at }); command({ link: l }, { cmd: 'position' });
     }
