@@ -70,7 +70,7 @@
   }
   /** Nothing of an account stays behind: signed out, or no longer in it. */
   function clear() {
-    RIDmine.forget(); people.forget(); RIDnames.forget(); RIDareas.forget(); RIDalerts.forget(); if (window.RIDpast) RIDpast.forget();   // property lines are public records, so those stay
+    RIDmine.forget(); people.forget(); RIDnames.forget(); RIDowners.forget(); RIDareas.forget(); RIDalerts.forget(); if (window.RIDpast) RIDpast.forget();   // property lines are public records, so those stay
     for (const s of RIDlive.list()) RIDlive.set(s, true);   // there is no list any more to switch one back on in
     me = null; plan = null; drones = new Map(); since = 0; seq++; plans.changed();
   }
@@ -215,6 +215,7 @@
     me = now; plan = now.plan ? 'yes' : 'no'; due = false;
     if (acct.role !== now.role) { acct.role = now.role; store.set(acct); }
     for (const kept of [RIDnames, RIDareas]) kept.sync({ ask, tell }, me, canChange());
+    RIDowners.sync(ask);
     people.changed(); plans.changed(); RIDmine.changed(); RIDland.changed(now.parcelNames); render();
   }
   /** One map square of property lines (parcels.js). */

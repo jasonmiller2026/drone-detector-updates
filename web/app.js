@@ -1844,9 +1844,12 @@
     render3d();
   }
   /** The drone detectors whose location is switched on (manage-13). Ones closer together than their icons are wide share one icon. */
+  const glide = RIDglide();
   function drawDetectors() {
-    const groups = [], keep = new Set(), near = 44 * iconSize();
-    for (const p of window.RIDmine ? RIDmine.places() : []) {
+    const groups = [], keep = new Set(), near = 44 * iconSize(), places = window.RIDmine ? RIDmine.places() : [];
+    for (const p of places) glide.to(p.serial, p);
+    glide.keep(new Set(places.map(p => p.serial)));
+    for (const p of places) {
       const at = map.project([p.lon, p.lat]), g = groups.find(g => Math.hypot(g.at.x - at.x, g.at.y - at.y) < near);
       if (g) g.all.push(p); else groups.push({ at, all: [p] });
     }
@@ -1859,14 +1862,13 @@
         el.innerHTML = '<img src="img/shield-mark.png" alt=""><div class="tag"></div>';
         const scan = document.createElement('div'); scan.className = 'm-scan'; scan.innerHTML = '<i></i>';
         m = { el, tag: el.querySelector('.tag'), scan };
-        m.radar = new maplibregl.Marker({ element: scan, anchor: 'center', pitchAlignment: 'map', rotationAlignment: 'map' }).setLngLat([p.lon, p.lat]).addTo(map);   // flat on the ground, under every icon
+        m.radar = new maplibregl.Marker({ element: scan, anchor: 'center', pitchAlignment: 'map', rotationAlignment: 'map', subpixelPositioning: true }).setLngLat([p.lon, p.lat]).addTo(map);   // flat on the ground, under every icon
         el.addEventListener('click', e => { e.stopPropagation(); haptic(); toDetectors(m.all); });
-        m.marker = new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat([p.lon, p.lat]).addTo(map);
+        m.marker = new maplibregl.Marker({ element: el, anchor: 'center', subpixelPositioning: true }).setLngLat([p.lon, p.lat]).addTo(map);
         mk.det.set(id, m);
       }
       m.all = all;
       m.wide = all.reduce((a, b) => (b.far || 0) > (a.far || 0) ? b : a);
-      m.marker.setLngLat([p.lon, p.lat]); m.radar.setLngLat([m.wide.lon, m.wide.lat]);
       const text = all.length > 2 ? `${all.length} drone detectors` : all.map(p => p.name + (p.old ? ` · ${p.old}` : '')).join(', ');
       const far = all.length === 1 && p.far ? `Heard to ${RIDplace.say(p.far)}` : '';
       if (m.text !== text + far) { m.text = text + far; m.tag.innerHTML = esc(text) + (far && `<small>${far}</small>`); m.el.setAttribute('aria-label', far ? `${text}. ${far}` : text); }
@@ -1875,7 +1877,19 @@
     }
     for (const [k, m] of mk.det) if (!keep.has(k)) m.radar.remove();
     prune(mk.det, keep);
-    placeNames(); sizeRadar();
+    slide(true); placeNames();
+  }
+  /** Each icon and its radar where it is on its way right now, with every picture until it is there. */
+  let sliding = 0, ringsAt = 0;
+  function slide(all) {
+    cancelAnimationFrame(sliding); sliding = 0;
+    for (const m of mk.det.values()) {
+      const a = glide.at(m.all[0].serial), b = glide.at(m.wide.serial);
+      m.marker.setLngLat([a.lon, a.lat]); m.radar.setLngLat([b.lon, b.lat]);
+    }
+    const on = mk.det.size && glide.left(), t = performance.now();
+    if (all === true || !on || t - ringsAt > 200) { ringsAt = t; sizeRadar(); }   // the rings are drawn anew for each step: 5 a second is enough
+    if (on) sliding = requestAnimationFrame(slide);
   }
   /** Each name goes under its icon, or on another side when it would cover another icon or name there. No room anywhere: it waits
    *  until you zoom in. */
@@ -1900,7 +1914,7 @@
     for (const m of mk.det.values()) {
       const r = reach(m.wide) / (perPx * Math.cos(rad(m.wide.lat)));
       m.scan.style.width = m.scan.style.height = 2 * Math.min(r, most) + 'px'; m.scan.classList.toggle('over', r > most);
-      rings.push(...m.all);
+      for (const p of m.all) { const at = glide.at(p.serial); rings.push({ lat: at.lat, lon: at.lon, far: p.far, on: p.on }); }
     }
     const key = rings.map(p => [p.lat, p.lon, p.far, p.on].join()).join(';');
     if (key === reachKey) return;
@@ -1940,27 +1954,67 @@
   // ---------- the map opens on the drone detectors, not on the phone (manage-13): the 33 miles around one, or all of
   // several and never closer than that. The same each time the app comes back, until the map is moved or something is opened.
   const OPEN_M = 33 * MI;
-  let home = null;      // the map stands on this: { key, auto (the opening view), all, cam }
+  let home = null;      // the map stands on this and goes along with it: { key, auto (the opening view), m, all, cam }, or { one, off }: one kept at this spot of the screen
   S.homeDue = true;     // go there with the next state from the phone app
-  function around(all, m, ms, auto) {
+  function viewAround(all, m) {
     const la = all.map(p => p.lat), lo = all.map(p => p.lon), mid = a => (Math.min(...a) + Math.max(...a)) / 2, half = a => (Math.max(...a) - Math.min(...a)) / 2;
     const lat = mid(la), lon = mid(lo), h = Math.max(m / M_LAT, half(la)), w = Math.max(m / (111320 * Math.cos(rad(lat))), half(lo));
-    S.homeDue = false; S.fitted = true; S.follow = false;
-    home = { key: all.map(p => p.serial).join(), auto, m, all: new Map(all.map(p => [p.serial, p])), cam: null };
-    map.easeTo({ ...viewOf([lon - w, lat - h, lon + w, lat + h]), duration: ms }, { home: true });
+    return viewOf([lon - w, lat - h, lon + w, lat + h]);
   }
-  const camNow = () => { const c = map.getCenter(); return [c.lng, c.lat, map.getZoom()]; };
-  map.on('movestart', e => { if (e.originalEvent) { S.homeDue = false; ALL.moved = true; } });
-  map.on('moveend', e => { if (home && e.home) home.cam = camNow(); else if (home && home.cam && camNow().some((v, i) => Math.abs(v - home.cam[i]) > .01)) home = null; });
-  map.on('resize', () => { if (home) around([...home.all.values()], home.m, 0, home.auto); });
+  function around(all, m, ms, auto) {
+    S.homeDue = false; S.fitted = true; S.follow = false;
+    const view = viewAround(all, m);
+    home = { key: all.map(p => p.serial).join(), auto, m, all, cam: null, aim: view };
+    map.easeTo({ ...view, duration: ms }, { home: true });
+  }
+  const px = (a, b) => { const p = map.project(a), q = map.project(b); return Math.hypot(p.x - q.x, p.y - q.y); };
+  const moved = () => { const c = home.cam; return !c || px(c.center, map.getCenter()) > 4 || Math.abs(c.zoom - map.getZoom()) > .02; };
+  let byHand = false, along = 0;   // moved by hand right now; until when the map goes along by itself
+  map.on('movestart', e => { if (e.originalEvent) { S.homeDue = false; ALL.moved = byHand = true; } });
+  map.on('moveend', e => {
+    if (e.home) { if (home) home.cam = { center: map.getCenter(), zoom: map.getZoom() }; return; }
+    const hand = byHand; byHand = false;
+    if (home && !moved()) return;
+    home = hand ? keepOne() : null;
+  });
+  map.on('resize', () => { if (home) refit(); });
+  function refit() { if (home.one) goAlong(0); else around(home.all, home.m, 0, home.auto); }
+  /** Moved or zoomed by hand with a drone detector still in the middle part of the screen: the map keeps it at that spot of the screen as it drives. */
+  function keepOne() {
+    if (S.sel || S.want || S.rp || ALL.on || !window.RIDmine || RIDareas.drawing() || camLocked()) return null;
+    const c = map.project(map.getCenter()), most = Math.min(mapBox.clientWidth, mapBox.clientHeight) / 3;
+    const near = RIDmine.places().map(p => { const at = glide.at(p.serial) || p, q = map.project([at.lon, at.lat]); return { one: p.serial, off: [q.x - c.x, q.y - c.y] }; })
+      .sort((a, b) => Math.hypot(...a.off) - Math.hypot(...b.off))[0];
+    return near && Math.hypot(...near.off) < most ? { ...near, cam: { center: map.getCenter(), zoom: map.getZoom() } } : null;
+  }
+  /** Along with what the map stands on, in step with its icon. */
+  function goAlong(ms) {
+    if (home.one) {
+      const p = RIDmine.places().find(p => p.serial === home.one); if (!p) { home = null; return; }
+      const to = { lng: p.lon, lat: p.lat };
+      if (ms !== 0 && home.aim && px(home.aim.center, to) < .5) return;
+      home.aim = { center: to };
+      return ease({ center: to, offset: home.off }, ms ?? glide.left([p.serial]));
+    }
+    const by = new Map(RIDmine.places().map(p => [p.serial, p])), all = home.all.map(p => by.get(p.serial)).filter(Boolean);
+    if (!all.length) { home = null; return; }
+    const view = viewAround(all, home.m); home.all = all;
+    if (px(home.aim.center, view.center) < 2 && Math.abs(home.aim.zoom - view.zoom) < .01) return;   // seen from this far it hardly moves: in steps of 2 px
+    home.aim = view; ease(view, glide.left(all.map(p => p.serial)));
+  }
+  function ease(view, ms) {
+    ms = ms ? Math.max(300, ms) : 0; along = performance.now() + ms;
+    map.easeTo({ ...view, duration: ms, easing: t => t }, { home: true });
+  }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) S.homeDue = !S.sel && !S.rp; });
-  /** With every state: to the opening view when it is due, and along when one is switched on or has moved a mile. */
+  /** With every state: to the opening view when it is due, and along with the drone detectors as they drive (manage-13). */
   function openingView() {
     if (S.sel || S.want || !window.RIDmine || RIDareas.drawing()) return;
     const all = RIDmine.places();
     if (S.homeDue) { if (all.length) around(all, OPEN_M, S.fitted ? 900 : 0, true); return; }
-    if (!home || !home.auto || !all.length || map.isMoving()) return;
-    if (all.length !== home.all.size || all.some(p => { const q = home.all.get(p.serial); return !q || dist(p.lat, p.lon, q.lat, q.lon) > MI; })) around(all, OPEN_M, 900, true);
+    if (!home || !all.length || S.touching || byHand || camLocked() || (map.isMoving() && performance.now() > along)) return;
+    if (home.auto && all.map(p => p.serial).join() !== home.key) return around(all, OPEN_M, 900, true);   // one was switched on or off
+    goAlong();
   }
   /** Tapped: the 33 miles around it; tapped again: its whole radar. */
   function toDetectors(all) {
@@ -2630,7 +2684,7 @@
     if (want !== S.peekH) {
       const first = S.peekH == null; S.peekH = want;
       if (S.sheet === 'peek' && !dragging()) placeSheet(stops().peek);
-      if (first && S.fitted && !S.sel && !RIDareas.drawing()) setTimeout(() => { if (home) around([...home.all.values()], home.m, 0, home.auto); else fitAll(false, false); }, 60);   // first card: re-fit so nothing is under it
+      if (first && S.fitted && !S.sel && !RIDareas.drawing()) setTimeout(() => { if (home) refit(); else fitAll(false, false); }, 60);   // first card: re-fit so nothing is under it
     }
   }
   function renderList() {
@@ -2700,6 +2754,7 @@
       <div class="card spark"><div class="lbl" data-f="sparklbl">Height, last 10 min</div><div data-f="spark"></div></div>
     </div>
     <div class="card as-card land-card hidden" style="margin-bottom:12px"><div class="lbl">Property under the drone</div><div class="v" data-f="parcel"></div><div class="sub" data-f="parcelsub"></div></div>
+    <div class="card as-card reg-card hidden" style="margin-bottom:12px"><div class="lbl">Registered to</div><div class="v" data-f="regto"></div><div class="sub" data-f="regsub"></div></div>
     <div class="grid3">
       <div class="card"><div class="lbl">Above ground</div><div class="val md" data-f="agl"></div></div>
       <div class="card"><div class="lbl">Sea level</div><div class="val md" data-f="msl"></div></div>
@@ -2778,6 +2833,9 @@
     const land = PARCELS.at(d.lat, d.lon);
     inner.querySelector('.land-card').classList.toggle('hidden', !land);
     if (land) { setF(inner, 'parcel', esc(land.v)); setF(inner, 'parcelsub', esc(land.sub)); }
+    const reg = d.demo || S.rp && S.rp.f.day === 'demo' ? null : RIDowners.card(d.serial);
+    inner.querySelector('.reg-card').classList.toggle('hidden', !reg);
+    if (reg) { setF(inner, 'regto', esc(reg.v)); setF(inner, 'regsub', esc(reg.sub)); }
     const drive = inner.querySelector('[data-f="drivebtn"]');
     if (hasPilot(d)) {
       const pd = hasPos(d) ? dist(d.pilotLat, d.pilotLon, d.lat, d.lon) : null;
@@ -4081,6 +4139,7 @@
     },
     show(box) { S.homeDue = S.follow = false; home = null; if (S.sel || sheetOpen()) setSheet('mini'); map.easeTo({ ...viewOf([box[1], box[0], box[3], box[2]], 18), duration: 900 }); },
   });
+  RIDowners.onChange(() => { if (S.st) renderSheet(); });
   RIDnames.onChange(() => { RIDalerts.changed(); if (!S.st) return; allBar(); renderSheet(); if (S.mapReady) renderMap(); });
   // detectors.js makes flights from the cloud with these; parse, stop and state are for debugging over USB
   window.RIDrp = { parse: parseFlights, start: (f, from) => startReplay(f, from), stop: () => stopReplay(), state: () => S.rp, flight: mkFlight, model: modelOf, icon: d => iconSvg(iconOf(d)) };

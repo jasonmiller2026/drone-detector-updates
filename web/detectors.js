@@ -25,11 +25,11 @@ window.RIDlive = (function () {
  *  it gave: { name, lat, lon, at }. Kept on the phone, so the map opens on them at once, also with no signal. `spot`: where it has been standing, and since when.
  *  How far away it heard a drone from there (manage-14): `cloud`, what the cloud counts, and `own`: [metres, when], what this phone saw. Both go when it moves. */
 window.RIDplace = (function () {
-  const KEY = 'rid.places', OFF = 'rid.placesOff', SPOT_M = 300, STILL_MS = 45000, FRESH_MS = 12000, RANGE_MS = 30 * 86400000, rad = Math.PI / 180;
+  const KEY = 'rid.places', OFF = 'rid.placesOff', SPOT_M = 300, STILL_MS = 45000, FRESH_MS = 12000, SAVE_MS = 10000, RANGE_MS = 30 * 86400000, rad = Math.PI / 180;
   const metres = (a, b) => 12742017.6 * Math.asin(Math.min(1, Math.sqrt(Math.sin((b.lat - a.lat) * rad / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin((b.lon - a.lon) * rad / 2) ** 2)));
-  let all = {}, off = [];
+  let all = {}, off = [], savedAt = 0, unsaved = false;
   try { all = JSON.parse(localStorage.getItem(KEY)) || {}; off = JSON.parse(localStorage.getItem(OFF)) || []; } catch (e) { }
-  const save = () => { try { if (Object.keys(all).length) localStorage.setItem(KEY, JSON.stringify(all)); else localStorage.removeItem(KEY); } catch (e) { } };
+  const save = () => { savedAt = Date.now(); unsaved = false; try { if (Object.keys(all).length) localStorage.setItem(KEY, JSON.stringify(all)); else localStorage.removeItem(KEY); } catch (e) { } };
   const keepOff = () => { try { if (off.length) localStorage.setItem(OFF, JSON.stringify(off)); else localStorage.removeItem(OFF); } catch (e) { } };
   return {
     metres, on: serial => serial in all, list: () => Object.keys(all), get: serial => all[serial] || {},
@@ -46,8 +46,10 @@ window.RIDplace = (function () {
       if (!s.at || p.moving || metres(s, p) > SPOT_M) { a.spot = { lat: p.lat, lon: p.lon, at: p.at }; delete a.cloud; delete a.own; }   // another spot: what it heard from the last one doesn't count
       else if (!a.spot) a.spot = { lat: a.lat, lon: a.lon, at: a.at };
       a.still = p.at - a.spot.at >= STILL_MS;
-      Object.assign(a, { lat: p.lat, lon: p.lon, at: p.at }); save();
+      Object.assign(a, { lat: p.lat, lon: p.lon, at: p.at }); unsaved = true;
+      if (Math.abs(Date.now() - savedAt) > SAVE_MS) save();   // on the move there is a new place every second
     },
+    flush() { if (unsaved) save(); },
     /** What the cloud counts since it came to this place, at most 30 days, or hears right now while it is on the move. */
     count(serial, m) { const a = all[serial]; if (a && a.at && (a.cloud || null) !== m) { if (m) a.cloud = m; else delete a.cloud; save(); } },
     /** It heard a drone at this place: `m` metres away as it measured that itself, in a flight last heard at `at`, or, just now, from where
@@ -65,7 +67,10 @@ window.RIDplace = (function () {
 })();
 window.RIDmine = (function () {
   const { esc, haptic, state } = window.RIDset, set = window.RIDset, $ = q => document.querySelector(q);
-  const LIST_MS = 60000, MOVE_MS = 10000, MOVE_M = 25, WAIT_MS = 3000, BEEP_TRIES = 16, PLACE_TRIES = 11, OLD_MS = 600000, ROWS = 2;   // ROWS: how many the menu shows
+  const LIST_MS = 60000, WAIT_MS = 3000, BEEP_TRIES = 16, OLD_MS = 600000, ROWS = 2;   // ROWS: how many the menu shows
+  // How often each is asked where it is, on the go and standing still (manage-13). Over Bluetooth again only after its answer, or LOST_MS without one.
+  // Through the cloud: how long to the next look after an answer, or while one is on its way (the cloud asks a drone detector every 5 s or 30 s at most).
+  const NEAR_MS = { go: 900, still: 5000 }, LOST_MS = 10000, HOLD_MS = 3000, GO_M = 25, FAR_MS = { go: 3000, still: 15000, answer: 2000 }, FIRST_TRIES = 16, TRIES = 3;
   const SETTINGS = { led_pct: ['Light brightness', 'Dim', 'Bright'], buzzer_pct: ['Buzzer loudness', 'Quiet', 'Loud'], beep_new: ['Beep on a new drone'] };
   const NO_PLAN = 'This account has no cloud plan. Without one a drone detector sends nothing to the cloud, so it can only be seen and changed on a phone connected to it.';
   const NOT_YOU = 'Only an owner or admin of this account can change its drone detectors.';
@@ -118,11 +123,14 @@ window.RIDmine = (function () {
   const bars = r => r > -60 ? 'Strong signal' : r > -75 ? 'Good signal' : 'Weak signal';
   const TODO = { 'no-permission': IOS ? 'allow Bluetooth' : 'allow Nearby devices', 'no-location': 'allow Location', 'bluetooth-off': 'turn on Bluetooth', 'location-off': 'turn on Location', 'no-bluetooth': 'no Bluetooth',
     'old-app': 'update the app', full: 'waiting for a free place', connecting: 'connecting…' };
-  const linkWord = l => l.state === 'approved' ? 'Bluetooth' : `Paired with this phone · ${TODO[l.state] || 'not connected'}`;
+  /** Its page always says how it stands with this phone's Bluetooth (hand-21). */
+  const linkWord = l => !l ? `${NEAR_OFF}Bluetooth · not paired with this phone` : l.state === 'approved' ? `${NEAR}Bluetooth · connected to this phone`
+    : `${NEAR_OFF}Bluetooth · ${l.state === 'connecting' ? 'connecting…' : `not connected${TODO[l.state] ? ` · ${TODO[l.state]}` : ''}`}`;
   const shortWord = l => { const t = l.state === 'approved' ? 'connected' : TODO[l.state] || 'not connected'; return t[0].toUpperCase() + t.slice(1); };   // in the list
   const stopped = v => v === 'fault' || v === 'down';
   // ---------- how one reaches this phone: the same icons in the header, in the list and on its page (hand-20). Only its page names them
   const NEAR = `<svg class="path near-on" viewBox="0 0 34 24" role="img" aria-label="Connected via Bluetooth" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="1.8" y="9.2" width="10.4" height="11.3" rx="2.2"/><path d="M4.9 9.2V3.4M16.8 7.8a6.4 6.4 0 0 1 0 8.4"/><circle cx="7" cy="14.85" r="1.9" fill="currentColor" stroke="none"/><rect x="23.2" y="3.5" width="9" height="17" rx="2.4"/></svg>`;   // a drone detector, a wave, a phone. Not Bluetooth's own sign, which needs a licence
+  const NEAR_OFF = NEAR.replace('near-on', 'near-off').replace('Connected via', 'Not connected via').replace(/M16\.8[^"]*/, '');   // the same without the wave
   const CLOUD_PATH = 'M7 18.8a4.6 4.6 0 0 1-.5-9.2 6 6 0 0 1 11.4 1.3 4 4 0 0 1-.6 7.9z';
   const CLOUD_OFF = `<svg class="path cloud-off" viewBox="0 0 24 24" role="img" aria-label="Not connected via cloud" stroke-width="2.2" stroke-linejoin="round"><path d="${CLOUD_PATH}"/></svg>`;
   const CLOUD = `<svg class="path cloud-on" viewBox="0 0 24 24" role="img" aria-label="Connected via cloud" fill="none" stroke-linecap="round" stroke-linejoin="round"><path class="sky" d="${CLOUD_PATH}" stroke-width="2.2"/><path d="M8.2 13.6l2.7 2.7 4.7-5" stroke="#fff" stroke-width="2.3"/></svg>`;
@@ -266,7 +274,7 @@ window.RIDmine = (function () {
     const rx = h.rx.map(([n, v, f]) => stopped(v) ? red(`${n} receiver down${f.length ? ` (${f.join(', ')})` : ''}`) : `${n} receiver ${v === 'ok' ? 'OK' : 'not reported yet'}`).join(' · ');
     const s = signalOf(x), b = h.bat && (on || !d.silent) ? h.bat : null;
     const battery = !b ? '' : batteryIcon(b.pct) + (b.pct == null ? 'No battery level · it still hears drones' : `Battery ${b.pct}%${b.charging ? ', charging' : ''}`);
-    const lines = [l ? (on ? NEAR : '') + linkWord(l) + heard : '', cloudWord, battery, s ? signalIcon(s) + signalWord(s) : '', rx, ...graveOf(h).filter(w => !h.rx.some(r => stopped(r[1]) && w.startsWith(r[0] + ' receiver'))).map(red), ...minorOf(h), [x.serial ? `Serial ${esc(x.serial)}` : '', d && !on && h.sw ? `software ${esc(h.sw)}` : ''].filter(Boolean).join(' · ')];
+    const lines = [l || phone() ? linkWord(l) + heard : '', cloudWord, battery, s ? signalIcon(s) + signalWord(s) : '', rx, ...graveOf(h).filter(w => !h.rx.some(r => stopped(r[1]) && w.startsWith(r[0] + ' receiver'))).map(red), ...minorOf(h), [x.serial ? `Serial ${esc(x.serial)}` : '', d && !on && h.sw ? `software ${esc(h.sw)}` : ''].filter(Boolean).join(' · ')];
     const beep = on || (d && hasPlan() && canChange());
     let t = `<div class="hh-ok">${lines.filter(Boolean).join('<br>')}</div>`;
     if (l && l.state === 'full') t += `<div class="set-sub dd-gap">This phone is connected to as many drone detectors as its Bluetooth can hold. This one connects by itself when a place is free.</div>`;
@@ -274,11 +282,12 @@ window.RIDmine = (function () {
     return card(`<div class="set-key">${t}${buttons(l && l.state === 'full' ? btn('connect', 'Connect now', 'primary') : '', beep ? btn('beep', 'Find it (beep)', say.busy === 'beep' ? 'off' : '') : '', mayName(x) ? btn('rename', 'Rename') : '')}</div>`);
   }
   // The value just asked for shows at once, until the drone detector has it (or 5 s went by with no answer)
-  const want = new Map();
+  const want = new Map(), setAck = new Map();   // setAck: its last answer to a change, by address (the phone keeps only the last answer to anything)
+  let held = 0;   // when a change was last sent over Bluetooth: its answer comes before the next request
   function settingsOf(x) {
     const now = (k, v) => { const w = want.get(k); if (w && (w.v === v || Date.now() - w.at > 5000)) want.delete(k); return want.has(k) ? w.v : v; };
     if (linked(x)) {
-      const s = x.link.settings || {}, a = x.link.lastAck, no = a && a.cmd === 'settings.set' && a.ok === false && state().t - (a._t || 0) < 15 ? String(a.msg || a.err) : '';
+      const s = x.link.settings || {}, a = setAck.get(x.link.addr), no = a && a.ok === false && state().t - (a._t || 0) < 15 ? String(a.msg || a.err) : '';
       const key = (no.match(/^(\w+):/) || [])[1];
       if (no) want.clear();
       return Object.keys(SETTINGS).filter(k => s[k] != null).map(k => ({ key: k, value: now(k, s[k]), line: no && key === k   // cloud-9: "the app says so"
@@ -325,7 +334,10 @@ window.RIDmine = (function () {
     if (canPlace(x)) h += `<label class="set"><div><div class="set-name">Show its location</div><div class="set-sub">${placeLine(x)}</div></div><input type="checkbox" data-dd-place="${esc(x.serial)}"${RIDplace.on(x.serial) ? ' checked' : ''}><span class="sw"></span></label>`;
     if (canPlace(x) && RIDplace.get(x.serial).at) { const m = RIDplace.far(x.serial); h += `<div class="set set-static"><div><div class="set-name">Farthest drone heard</div><div class="set-sub">From where it is now. It starts again when it moves.</div></div><div class="dd-value">${m ? RIDplace.say(m) : 'None yet'}</div></div>`; }
     if (x.serial) h += `<button class="set go" data-dd="past"><div><div class="set-name">Past flights</div><div class="set-sub">${x.acct && hasPlan() ? 'What it heard, also with no phone near it' : 'What it heard while connected to this phone'}</div></div>${CHEV}</button>`;
-    if (linked(x)) { const w = (x.link.wifiList || {}).connected; h += `<button class="set go" data-dd="wifi"><div><div class="set-name">Wi-Fi</div><div class="set-sub">${w ? `Connected to ${esc(w)}` : 'Join it to a network'}</div></div>${CHEV}</button>`; }
+    if (x.link || phone()) {
+      const w = linked(x) && (x.link.wifiList || {}).connected, way = linked(x) ? 'Search for networks' : x.link ? 'Search for networks. Needs Bluetooth.' : 'Pair it with this phone to search for networks';
+      h += `<button class="set go" data-dd="${x.link ? 'wifi' : 'add'}"><div><div class="set-name">Wi-Fi</div><div class="set-sub">${w ? `Connected to ${esc(w)}` : way}</div></div>${CHEV}</button>`;
+    }
     if (x.link) h += softwareHtml(x);
     return h && card(h);
   }
@@ -423,50 +435,60 @@ window.RIDmine = (function () {
     } catch (e) { if (mine === ui) ui.note = why(e); }
     if (mine === ui) { draw(); locate(); }
   }
-  // ---------- where they are (manage-13): all but the ones switched off are asked, over Bluetooth and through the cloud, while the app is open
-  //            every minute, and every 10 s while one is moving
-  const heard = new Map(), askedAt = new Map(), went = new Map(), fixed = p => p.fix >= 2 && Number.isFinite(p.lat) && Number.isFinite(p.lon);
-  let seek = 0, moving = false;
-  async function locate(tries = PLACE_TRIES) {
-    const mine = ++seek, serials = RIDplace.list().filter(s => !ui.all || ui.all.some(d => d.serial === s)).slice(0, 500);
+  // ---------- where they are (manage-13): all but the ones switched off are asked while the app is open, over Bluetooth and through the cloud,
+  //            every few seconds on the go. One that this phone hears over Bluetooth is left out of the looks through the cloud, but for one a minute.
+  const heard = new Map(), asks = new Map(), went = new Map(), byPhone = new Set(), fixed = p => p.fix >= 2 && Number.isFinite(p.lat) && Number.isFinite(p.lon);
+  let seek = 0;
+  async function locate(tries = FIRST_TRIES, again = false) {
+    const mine = ++seek, serials = RIDplace.list().filter(s => (!ui.all || ui.all.some(d => d.serial === s)) && !(again && byPhone.has(s))).slice(0, 500);
     if (!signedIn() || !hasPlan() || !serials.length || document.hidden) return;
-    const again = (ms, tries) => setTimeout(() => { if (mine === seek) locate(tries); }, ms);
-    let got; try { got = await cloud.tell('handhelds.locate', { serials }); } catch (e) { if (moving) again(MOVE_MS); return; }   // else asked again with the next list
+    const next = (ms, tries = TRIES) => setTimeout(() => { if (mine === seek) locate(tries, true); }, ms);
+    let got; try { got = await cloud.tell('handhelds.locate', { serials }); } catch (e) { if (mine === seek) next(FAR_MS.still); return; }
     if (mine !== seek) return;
-    moving = got.some(p => p.moving);
-    for (const p of got) { RIDplace.put(p.serial, p); RIDplace.count(p.serial, p.farthestM); heard.set(p.serial, { noFix: p.noFix, quiet: !p.waiting && !p.at }); }
+    for (const p of got) {
+      if (!byPhone.has(p.serial)) RIDplace.put(p.serial, p);
+      RIDplace.count(p.serial, p.farthestM); heard.set(p.serial, { noFix: p.noFix, quiet: !p.waiting && !p.at });
+    }
     draw();
-    if (tries && got.some(p => p.waiting)) again(WAIT_MS, tries - 1); else if (moving) again(MOVE_MS);
+    const far = got.filter(p => !byPhone.has(p.serial));
+    if (tries && far.some(p => p.waiting)) next(FAR_MS.answer, tries - 1); else next(far.some(p => p.going) ? FAR_MS.go : FAR_MS.still);
   }
   /** Over Bluetooth it doesn't say whether it is moving: it is for a minute after every 25 m. */
   function onTheMove(serial, p) {
     const w = went.get(serial);
-    if (p && (!w || RIDplace.metres(w, p) > MOVE_M)) went.set(serial, { lat: p.lat, lon: p.lon, at: w ? Date.now() : 0 });
+    if (p && (!w || RIDplace.metres(w, p) > GO_M)) went.set(serial, { lat: p.lat, lon: p.lon, at: w ? Date.now() : 0 });
     return !!w && Date.now() - went.get(serial).at < LIST_MS;
   }
   function nearby() {   // with no cell signal too
+    const now = Date.now(), here = new Set();
     for (const l of paired()) {
+      if (l.lastAck && l.lastAck.cmd === 'settings.set') setAck.set(l.addr, l.lastAck);
       if (canPlace({ serial: l.serial, link: l })) RIDplace.add(l.serial, l.name);
       if (!RIDplace.on(l.serial)) continue;
-      const p = l.position, every = onTheMove(l.serial, p && fixed(p) ? p : null) ? MOVE_MS : LIST_MS;
-      if (p && fixed(p)) RIDplace.put(l.serial, { lat: p.lat, lon: p.lon, at: p._t * 1000 });
+      const p = l.position, at = p ? p._t * 1000 : 0, go = onTheMove(l.serial, p && fixed(p) ? p : null), up = l.state === 'approved';
+      if (p && fixed(p)) RIDplace.put(l.serial, { lat: p.lat, lon: p.lon, at });
+      if (up && p && fixed(p) && now - at < LOST_MS + NEAR_MS.still) here.add(l.serial);
       const st = state(), by = 'handheld:' + l.key;
       for (const d of st.drones || []) if (!d.demo && d.src && d.src[by] && st.t - d.src[by].last < 5) RIDplace.heard(l.serial, d);
-      if (l.state !== 'approved' || document.hidden || Date.now() - (askedAt.get(l.serial) || 0) < every) continue;
-      askedAt.set(l.serial, Date.now()); command({ link: l }, { cmd: 'position' });
+      const asked = asks.get(l.serial) || { at: 0 }, due = asked.t === at ? LOST_MS : go ? NEAR_MS.go : NEAR_MS.still;
+      if (!up || document.hidden || now - asked.at < due || now - held < HOLD_MS) continue;
+      asks.set(l.serial, { at: now, t: at }); command({ link: l }, { cmd: 'position' });
     }
+    const left = [...byPhone].some(s => !here.has(s));
+    byPhone.clear(); for (const s of here) byPhone.add(s);
+    if (left) locate();   // out of reach of Bluetooth: from here on the cloud says where it is
   }
   function showPlace(serial, on) {
     const x = every().find(x => x.serial === serial);
-    RIDplace.set(serial, on, x ? x.name : ''); heard.delete(serial); askedAt.delete(serial); went.delete(serial);
+    RIDplace.set(serial, on, x ? x.name : ''); heard.delete(serial); asks.delete(serial); went.delete(serial);
     if (on) { nearby(); locate(); set.home(); }
   }
-  /** For the map: each one switched on, where it last said it was. `old`: how long ago, once that is over 10 minutes. */
+  /** For the map: each one switched on, where it last said it was, and when (`at`). `old`: how long ago, once that is over 10 minutes. */
   function places() {
     const by = new Map(every().map(x => [x.serial, x]));
     return RIDplace.list().sort().map(s => {
       const p = RIDplace.get(s), x = by.get(s), late = Date.now() - p.at > OLD_MS;
-      return p.at ? { serial: s, name: x ? x.name : p.name || 'Drone detector', lat: p.lat, lon: p.lon, far: RIDplace.far(s), old: late ? ago(p.at) : '', on: x ? linked(x) || viaCloud(x) : !late } : null;
+      return p.at ? { serial: s, name: x ? x.name : p.name || 'Drone detector', lat: p.lat, lon: p.lon, at: p.at, far: RIDplace.far(s), old: late ? ago(p.at) : '', on: x ? linked(x) || viaCloud(x) : !late } : null;
     }).filter(Boolean);
   }
   /** The cloud may still say where one is: the map waits for that before it opens on the phone's own spot. */
@@ -564,7 +586,7 @@ window.RIDmine = (function () {
     const send = () => {
       if (!over) return cloudSet(x.serial, key, v);
       if (key === 'led_pct') ledAt = Date.now();
-      command(x, { cmd: 'settings.set', settings: { [key]: v } });
+      held = Date.now(); command(x, { cmd: 'settings.set', settings: { [key]: v } });
       if (key === 'buzzer_pct' && v > 0) command(x, { cmd: 'beep', ms: 300 });
     };
     const wait = key === 'beep_new' ? 0 : !over ? 600 : key === 'led_pct' ? ledAt + 200 - Date.now() : 250;
@@ -623,25 +645,37 @@ window.RIDmine = (function () {
   // Bluetooth; the password typed here goes straight to the drone detector over the paired link and is not kept.
   const wifi = $('#hh-wifi'), wifiBody = $('#wifi-body');
   const LOCK = '<svg class="lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2" fill="currentColor"/><path d="M8 11V8a4 4 0 0 1 8 0v3" stroke="currentColor" stroke-width="2" fill="none"/></svg>';
-  let wifiAddr = '', wifiPick = null, wifiAt = 0;
+  let wifiAddr = '', wifiPick = null, wifiAt = 0, wifiWaits = false;   // wifiWaits: opened with no Bluetooth link yet
+  /** What it takes to get the link the search needs. */
+  const REACH = { 'bluetooth-off': 'Turn on this phone’s Bluetooth.', 'no-permission': IOS ? 'Allow Bluetooth for Drone Lookout in the iPhone’s Settings.' : 'Allow Nearby devices for Drone Lookout in the phone’s settings.',
+    'no-location': 'Allow Location for Drone Lookout in the phone’s settings.', 'location-off': 'Turn on this phone’s Location.', 'no-bluetooth': 'This phone has no Bluetooth.', 'old-app': 'Update the app.',
+    full: 'This phone is connected to as many drone detectors as its Bluetooth can hold.' };
   const wifiOpen = () => !wifi.classList.contains('hidden');
-  function openWifi(x) { wifiAddr = x.link.addr; wifiAt = Date.now(); wifiPick = null; wifiBody.was = null; call('wifiOpen', wifiAddr); wifi.classList.remove('hidden'); drawWifi(); }
-  function closeWifi() { if (!wifiOpen()) return false; wifi.classList.add('hidden'); call('wifiClose', wifiAddr); return true; }
+  function openWifi(x) { wifiAddr = x.link.addr; wifiAt = Date.now(); wifiPick = null; wifiBody.was = null; wifiWaits = !linked(x); if (!wifiWaits) call('wifiOpen', wifiAddr); wifi.classList.remove('hidden'); drawWifi(); }
+  function closeWifi() { if (!wifiOpen()) return false; wifi.classList.add('hidden'); if (!wifiWaits) call('wifiClose', wifiAddr); return true; }
   wifi.addEventListener('click', e => { if (e.target === wifi || e.target.closest('[data-close]')) closeWifi(); });
   function drawWifi() {
     if (!wifiOpen()) return;
     if (document.activeElement && document.activeElement.id === 'wifi-pw') return;   // never wipe a password being typed
     const h = paired().find(l => l.addr === wifiAddr) || {}, w = h.wifi || {}, saved = (h.wifiList && h.wifiList.saved) || [], conn = h.wifiList && h.wifiList.connected, nets = w.networks || [];
+    if (wifiWaits && linked({ link: h })) { wifiWaits = false; wifiAt = Date.now(); call('wifiOpen', wifiAddr); }   // it connected: the search starts
     if ((w.state || 'idle') === 'idle' && Date.now() - wifiAt < 2500) w.state = 'opening';   // the phone hasn't answered yet
     const msg = (t, c = '') => `<div class="wifi-msg ${c}">${esc(t)}</div>`;
     let html = '';
+    if (wifiWaits) {
+      const go = !REACH[h.state] || h.state === 'full';
+      html = msg('This drone detector isn’t connected to this phone over Bluetooth, and the search needs that.') + `<div class="set-sub">${REACH[h.state] || 'Switch it on and stand within a few steps of it, with this phone’s Bluetooth on.'}${h.state === 'no-bluetooth' ? '' : ' The search starts by itself once it connects.'}</div>`
+        + (go ? `<div class="set-buttons"><button class="btn primary" data-wifi="connect"${h.state === 'connecting' ? ' disabled' : ''}>${h.state === 'connecting' ? 'Connecting…' : 'Connect now'}</button></div>` : '');
+      if (wifiBody.was !== html) wifiBody.innerHTML = wifiBody.was = html;
+      return;
+    }
     if (w.state === 'opening') html += msg("Opening the drone detector's Wi-Fi setup…");
     if (w.state === 'scanning') html += msg('Looking for networks the drone detector can hear…');
     if (w.state === 'error') html += msg(w.error || 'Something went wrong.', 'bad');
     if (w.state === 'joining') html += msg(`Joining ${w.joining || ''}…`);
     if (w.state === 'done' && w.result) html += msg(w.result, /^Connected/.test(w.result) ? 'good' : 'bad');
     if (saved.length) html += `<div class="sh-section">Saved on the drone detector</div><div class="hh-list">` + saved.map(n =>
-      `<div class="hh-row"><b>${esc(n.ssid)}</b><span>${n.ssid === conn ? 'Connected · ' : ''}<button class="btn" style="height:32px;padding:0 12px;font-size:13px" data-wifi-forget="${esc(n.ssid)}">Forget this network</button></span></div>`).join('') + '</div>';
+      `<div class="hh-row"><b>${esc(n.ssid)}${n.ssid === conn ? '<div class="set-sub">Connected</div>' : ''}</b><span><button class="btn" style="height:32px;padding:0 12px;font-size:13px" data-wifi-forget="${esc(n.ssid)}">Forget this network</button></span></div>`).join('') + '</div>';
     if (wifiPick) {
       const n = nets.find(x => x.ssid === wifiPick) || { ssid: wifiPick, lock: true };
       html += `<div class="sh-section">${esc(n.ssid)}</div>` + (n.lock ? '<input id="wifi-pw" class="wifi-pw" type="password" placeholder="Wi-Fi password" autocomplete="off" autocapitalize="off" spellcheck="false">' : '<div class="set-sub">Open network: no password.</div>') +
@@ -649,7 +683,7 @@ window.RIDmine = (function () {
     } else if (w.state === 'list' || w.state === 'done' || nets.length) {
       html += '<div class="sh-section">Networks the drone detector hears</div><div class="hh-list">' +
         (nets.length ? nets.map(n => `<button class="hh-row" data-wifi-pick="${esc(n.ssid)}"><b>${n.lock ? LOCK : ''}${esc(n.ssid)}</b><span>${bars(n.rssi)}</span></button>`).join('')
-          : '<div class="set-sub">No 2.4 GHz networks in reach of the drone detector.</div>') + '</div><div class="set-buttons"><button class="btn" data-wifi="rescan">Look again</button></div>';
+          : '<div class="set-sub">No 2.4 GHz networks in reach of the drone detector.</div>') + '</div><div class="set-buttons"><button class="btn" data-wifi="rescan">Search for networks</button></div>';
     } else if (w.state === 'error' || w.state === 'idle') html += '<div class="set-buttons"><button class="btn" data-wifi="retry">Try again</button></div>';
     if (wifiBody.was === html) return;
     wifiBody.innerHTML = wifiBody.was = html;
@@ -667,6 +701,7 @@ window.RIDmine = (function () {
       const a = b.dataset.wifi;
       if (a === 'rescan') call('wifiRescan', wifiAddr);
       else if (a === 'retry') call('wifiOpen', wifiAddr);
+      else if (a === 'connect') call('handheldConnect', wifiAddr);
       else if (a === 'join') { const pw = $('#wifi-pw'); call('wifiJoin', wifiAddr, wifiPick, pw ? pw.value : ''); if (pw) pw.value = ''; }
       wifiPick = a === 'back' || a === 'join' ? null : wifiPick;
       if (document.activeElement) document.activeElement.blur();
@@ -677,7 +712,7 @@ window.RIDmine = (function () {
   const looking = () => !!set.page() && !document.hidden;
   setInterval(() => { if (set.page() || onPage) draw(); }, 1000);
   setInterval(() => { if (!document.hidden && set.page() !== 'add') loadList(); }, LIST_MS);   // the header needs it on the map too
-  document.addEventListener('visibilitychange', () => { if (document.hidden) return; if (Date.now() - ui.at > 15000) loadList(); else if (moving) locate(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) return RIDplace.flush(); if (Date.now() - ui.at > 15000) loadList(); else locate(); });
   setInterval(() => { if (looking() && set.page() === 'hh' && (!ui.settings || ui.settings.some(s => s.waitingFor != null))) loadSettings(); }, WAIT_MS);
 
   return {
