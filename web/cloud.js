@@ -244,7 +244,7 @@
     const mine = seq;
     try {
       if (due) await look();
-      if (acct && me) phone.tell();
+      if (acct && me) { phone.tell(); RIDalerts.sync(() => ask('drones.heard')); }
       if (plan === 'yes') { const live = await ask('drones.live', since ? { since } : undefined); if (mine === seq) take(live); }
     } catch (e) {
       if (e.type === 'UNAUTHORIZED' && mine === seq) { forget(); ui.err = 'This account was deleted.'; render(); }   // on another phone

@@ -1080,6 +1080,8 @@ body.is-3d #controls .c3d { display: grid; }
 .grp { padding: 16px 16px 4px; }
 .grp-h { display: flex; align-items: center; gap: 10px; margin: 0 0 4px; font-size: 20px; line-height: 26px; font-weight: 750; letter-spacing: -.02em; }
 .grp-h svg { width: 24px; height: 24px; flex: none; }
+.grp.flat { padding-top: 4px; }   /* no heading */
+#settings [data-page="alerts"] .grp.flat:not(:has(> .set:not(.hidden))) { display: none; }   /* alerts blocked and signed out: nothing is left in it */
 .grp > .set { min-height: 64px; border-bottom: 0; }
 .grp > .set:not(.hidden) ~ .set { border-top: 1px solid var(--line2); }
 .grp .set-name { font-weight: 650; overflow: hidden; text-overflow: ellipsis; }
@@ -1103,7 +1105,8 @@ body.is-3d #controls .c3d { display: grid; }
 /* phone held sideways: the panel leaves the map buttons on the right free */
 @media (orientation: landscape) and (max-height: 500px) {
   #sheet, #sheet-blur, .draw-bar { right: auto; width: min(440px, 56%); }
-  body.is-3d #controls .ctl { height: 42px; }   /* all seven 3D buttons fit */
+  body.is-3d #controls .ctl { height: 42px; }   /* the 3D buttons fit */
+  body.is-3d #btn-goto { display: none; }
 }
 
 /* how a drone detector reaches this phone: a drone detector with a wave to a phone (Bluetooth), a cloud. In the header, the list and on its page */
@@ -1139,6 +1142,11 @@ svg.signal { width: 16px; height: 16px; vertical-align: -3px; color: var(--text)
 [data-theme="light"] .go-ico { color: var(--brand-dk); }
 .menu-rows > .set { gap: 14px; }
 .set-page > .set-card > .set.go { min-height: 64px; }
-/* ---- what alerts you */
-.way { width: 100%; text-align: left; }
-.way.on .radio { border-color: var(--brand); background: radial-gradient(circle, var(--brand) 0 5px, transparent 6px); }
+/* ---- Go to */
+#places-list .set-card + .set-card { margin-top: 14px; }
+#places-list .go-ico { width: 32px; margin-right: 12px; }
+
+/* ---- Notifications */
+.set-key.find { padding-top: 6px; } .set-key.find input { font-size: 16px; }   /* a smaller one makes an iPhone zoom in */
+#alert-list .set-name { font-weight: 650; overflow: hidden; text-overflow: ellipsis; }
+#alert-list > .ar-none { padding: 14px 2px; }

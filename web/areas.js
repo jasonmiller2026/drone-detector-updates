@@ -255,7 +255,7 @@ window.RIDareas = (function () {
   }
 
   return {
-    MIN, MAX, over, inside, acres, size, box, tangled, all, of: kept.of, may: kept.may, sync: kept.sync, forget: kept.forget,
+    MIN, MAX, over, inside, acres, size, thumb, box, tangled, all, of: kept.of, may: kept.may, sync: kept.sync, forget: kept.forget,
     /** app.js: what to draw again when an area changes. */
     onChange(f) { then = f; },
     /** map: the map. drawing(on, box): the screen makes room for drawing, over the area that is changed. show(box): the map goes there.

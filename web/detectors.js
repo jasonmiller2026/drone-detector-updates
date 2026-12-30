@@ -263,7 +263,7 @@ window.RIDmine = (function () {
   function mineHtml() {
     const all = every();
     return (signedIn() && !hasPlan() ? note(NO_PLAN + choosePlan()) : '')
-      + (all.some(canHide) ? note('Switch one off to keep its drones off your map and out of this phone’s alerts. It still saves its flights.') : '')
+      + (all.some(canHide) ? note('Switch one off to keep its drones off your map. It still saves its flights, and its alerts don’t change.') : '')
       + card(all.map(x => row(x, true)).join('') + (all.length || (signedIn() && !ui.all) ? '' : `<div class="set-sub dd-gap">${none()}</div>`) + listNotes() + addRow());
   }
 
@@ -360,7 +360,8 @@ window.RIDmine = (function () {
   }
   function moreHtml(x) {
     let h = '';
-    if (canHide(x)) h += `<label class="set"><div><div class="set-name">Show its drones</div><div class="set-sub">Off keeps its drones off your map and out of this phone’s alerts. It still saves its flights.</div></div><input type="checkbox" data-dd-live="${esc(x.serial)}"${RIDlive.off(x.serial) ? '' : ' checked'}><span class="sw"></span></label>`;
+    if (canHide(x)) h += `<label class="set"><div><div class="set-name">Show its drones</div><div class="set-sub">Off keeps its drones off your map. It still saves its flights, and its alerts don’t change.</div></div><input type="checkbox" data-dd-live="${esc(x.serial)}"${RIDlive.off(x.serial) ? '' : ' checked'}><span class="sw"></span></label>`;
+    if (x.serial) h += `<label class="set"><div><div class="set-name">Alert this phone</div><div class="set-sub">When it hears a drone${x.acct ? ', goes offline or its battery is low' : ''}. More is under Notifications.</div></div><input type="checkbox" data-alert-detector="${esc(x.serial)}"${RIDalerts.loud(x.serial) ? ' checked' : ''}><span class="sw"></span></label>`;
     if (canPlace(x)) h += `<label class="set"><div><div class="set-name">Show its location</div><div class="set-sub">${placeLine(x)}</div></div><input type="checkbox" data-dd-place="${esc(x.serial)}"${RIDplace.on(x.serial) ? ' checked' : ''}><span class="sw"></span></label>`;
     if (canPlace(x) && RIDplace.get(x.serial).at) { const m = RIDplace.far(x.serial); h += `<div class="set set-static"><div><div class="set-name">Farthest drone heard</div><div class="set-sub">From where it is now. It starts again when it moves.</div></div><div class="dd-value">${m ? RIDplace.say(m) : 'None yet'}</div></div>`; }
     if (x.serial) h += `<button class="set go" data-dd="past"><div><div class="set-name">Past flights</div><div class="set-sub">${x.acct && hasPlan() ? 'What it heard, also with no phone near it' : 'What it heard while connected to this phone'}</div></div>${CHEV}</button>`;
@@ -462,6 +463,7 @@ window.RIDmine = (function () {
       Object.assign(ui, { all, at: Date.now(), note: '' });
       const gone = s => !all.some(d => d.serial === s) && !paired().some(l => l.serial === s);   // out of the account
       for (const s of RIDlive.list()) if (gone(s)) RIDlive.set(s, true);
+      RIDalerts.drop(gone); RIDalerts.draw();
       for (const s of RIDplace.known()) if (gone(s)) RIDplace.drop(s);
       for (const x of every()) if (canPlace(x)) { RIDplace.add(x.serial, x.name); RIDplace.name(x.serial, x.name); }
     } catch (e) { if (mine === ui) ui.note = why(e); }
@@ -629,7 +631,7 @@ window.RIDmine = (function () {
       say.busy = ''; ui.all = ui.all.filter(d => d.serial !== x.serial);
     }
     if (x.link) call('handheldForget', x.link.addr);
-    if (x.serial && !(x.acct && !out)) { RIDlive.set(x.serial, true); RIDplace.drop(x.serial); }
+    if (x.serial && !(x.acct && !out)) { RIDlive.set(x.serial, true); RIDplace.drop(x.serial); RIDalerts.drop(s => s === x.serial); }
     if (set.page() === 'hh' && sel && sel.key === x.key) { sel = null; set.back(); }
     hold = 0; draw(); if (out) loadList();
   }
@@ -704,7 +706,7 @@ window.RIDmine = (function () {
   });
   box.addEventListener('change', e => {
     const l = e.target.closest('[data-dd-live]'), w = e.target.closest('[data-dd-place]'), s = e.target.closest('[data-dd-set]'), x = s && one();
-    if (l) { RIDlive.set(l.dataset.ddLive, l.checked); hold = Date.now() + 400; }   // let the switch slide first
+    if (l) { RIDalerts.keep(); RIDlive.set(l.dataset.ddLive, l.checked); hold = Date.now() + 400; }   // let the switch slide first
     if (w) { hold = Date.now() + 400; showPlace(w.dataset.ddPlace, w.checked); }
     if (x) { hold = Date.now() + 400; change(x, s.dataset.ddSet, s.type === 'checkbox' ? s.checked : +s.value); }
   });
@@ -789,6 +791,8 @@ window.RIDmine = (function () {
     /** Called with every state from the phone app. */
     tick() { nearby(); draw(); },
     places, placeDue,
+    /** Every drone detector here, linked to this phone or in the account: for the Notifications page. */
+    mine: () => every().filter(x => x.serial).map(x => ({ serial: x.serial, name: x.name })),
     /** The whole list, from the map's "Live view is off" note. */
     open() { set.open('main'); set.open('mine'); draw(); },
     /** The page of one of them (alert-22 to alert-24). */

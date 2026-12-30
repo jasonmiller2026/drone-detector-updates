@@ -1238,6 +1238,33 @@
     }
   }
 
+  // "Go to": every place of ours on the map, one tap away
+  const goModal = $('#places');
+  $('#btn-goto').addEventListener('click', () => {
+    haptic();
+    const pin = '<svg class="go-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="2"/><path d="M8.500 15.500a5 5 0 0 1 0-7M15.500 8.500a5 5 0 0 1 0 7M5.500 18.500a9.200 9.200 0 0 1 0-13M18.500 5.500a9.200 9.200 0 0 1 0 13"/></svg>';
+    const row = (key, icon, name, sub) => `<button class="set go" ${key}>${icon}<div><div class="set-name">${esc(name)}</div>${sub ? `<div class="set-sub">${sub}</div>` : ''}</div></button>`;
+    const part = (title, rows) => rows.length ? `<section class="set-card grp"><h3 class="grp-h">${title}</h3>${rows.join('')}</section>` : '';
+    $('#places-list').innerHTML = part('My drone detectors', RIDmine.places().map(p => row(`data-goto="${esc(p.serial)}"`, pin, p.name, p.old ? `Last known place, ${p.old}` : '')))
+      + part('My areas', RIDareas.all().map(a => row(`data-goto-area="${esc(a.id)}"`, RIDareas.thumb(a.points), a.name, RIDareas.size(a.points))))
+      || '<div class="set-card"><p class="ar-none">Your drone detectors and areas are listed here once they are on the map.</p></div>';
+    goModal.classList.remove('hidden'); $('#places-list').scrollTop = 0;
+  });
+  goModal.addEventListener('click', e => {
+    const p = e.target.closest('[data-goto]'), a = e.target.closest('[data-goto-area]');
+    if (!p && !a && e.target !== goModal && !e.target.closest('[data-close]')) return;
+    goModal.classList.add('hidden'); if (!p && !a) return;
+    haptic();
+    const area = a && RIDareas.all().find(x => x.id === a.dataset.gotoArea);
+    if (area) return toArea(RIDareas.box(area.points));
+    if (!p) return;
+    const at = RIDmine.places().find(x => x.serial === p.dataset.goto); if (!at) return;
+    leaveHere(); around([at], 1.1 * MI, 900, false);   // and along with it when it drives
+  });
+  /** The map goes somewhere else: it follows nothing any more, and a card over it makes room. */
+  function leaveHere() { S.homeDue = S.follow = false; S.fitted = true; home = null; if (camLocked()) setCam('free', true); if (S.sel || sheetOpen()) setSheet('mini'); }
+  function toArea(b) { leaveHere(); map.easeTo({ ...viewOf([b[1], b[0], b[3], b[2]], 18), duration: 900 }); }
+
   const imgModal = $('#imagery');
   $('#btn-layers').addEventListener('click', () => { haptic(); markImagery(); imgModal.classList.remove('hidden'); imgModal.querySelector('.modal-body').scrollTop = 0; if (!GM.have) loadImagery(); });
   imgModal.addEventListener('click', e => {
@@ -3048,7 +3075,14 @@
   if (!new URLSearchParams(location.search).has('live')) $('#brand').addEventListener('click', () => { haptic(); syncSettings(); setBody.scrollTop = 0; if (window.RIDmine) RIDmine.open(); });
   // detectors.js draws "My drone detectors" and its pages in this panel
   window.RIDset = {
-    esc, haptic, state: () => S.liveSt || S.st || {},
+    esc, haptic, state: () => S.liveSt || S.st || {}, model: serial => modelOf({ serial }), heardAt: t => heardAt(t),
+    /** The drones this phone heard by itself in the last 30 days, for the Notifications page. */
+    async heard() {
+      await rpIndex();
+      const m = new Map(), from = dayOf(daysBack(30));
+      for (const x of RPD.days.filter(y => y.day !== 'demo' && y.day >= from)) for (const f of await rpLoadDay(x)) if (f.serial) m.set(f.serial, Math.max(m.get(f.serial) || 0, f.t1 * 1000));
+      return [...m].map(([id, at]) => ({ id, at }));
+    },
     page: () => modal.classList.contains('hidden') ? '' : setPage,
     open(page) { modal.classList.remove('hidden'); openSet(page); },
     swap(page) { showSet(page, 0); },   // in place of the page that is open: Back skips that one
@@ -3122,7 +3156,7 @@
     box.addEventListener('pointercancel', e => { if (d && d.id === e.pointerId) end(true); });
     box.addEventListener('click', e => { if (e.isTrusted && performance.now() < noClick) { e.stopPropagation(); e.preventDefault(); } }, true);
   }
-  for (const id of ['#settings', '#imagery', '#hh-wifi', '#report']) swipeAway($(id));
+  for (const id of ['#settings', '#places', '#imagery', '#hh-wifi', '#report']) swipeAway($(id));
 
   // ---------- typing: the cards move up on top of the phone's keyboard (spec see-29)
   // An iPhone, and some versions of Android's web view, shrink and may slide the part of the page that shows (visualViewport).
@@ -4138,7 +4172,7 @@
       if (CAM.mode) setCam(null);
       map.easeTo({ ...(box ? viewOf([box[1], box[0], box[3], box[2]], 18) : { padding: pad() }), pitch: 0, bearing: 0, duration: 700 });
     },
-    show(box) { S.homeDue = S.follow = false; home = null; if (S.sel || sheetOpen()) setSheet('mini'); map.easeTo({ ...viewOf([box[1], box[0], box[3], box[2]], 18), duration: 900 }); },
+    show: toArea,
   });
   RIDowners.onChange(() => { if (S.st) renderSheet(); });
   RIDnames.onChange(() => { RIDalerts.changed(); if (!S.st) return; allBar(); renderSheet(); if (S.mapReady) renderMap(); });
@@ -4202,6 +4236,7 @@
       if (RIDareas.drawing()) { RIDareas.leave(); return true; }
       if (window.RIDmine && RIDmine.closeWifi()) return true;
       if (!modal.classList.contains('hidden')) { if (setPage !== 'main') setBack(); else modal.classList.add('hidden'); return true; }
+      if (!goModal.classList.contains('hidden')) { goModal.classList.add('hidden'); return true; }
       if (!imgModal.classList.contains('hidden')) { imgModal.classList.add('hidden'); return true; }
       if (!repModal.classList.contains('hidden')) { repModal.classList.add('hidden'); return true; }
       if (S.sel) { deselect(); return true; }
