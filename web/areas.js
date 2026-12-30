@@ -112,12 +112,12 @@ window.RIDareas = (function () {
     app.map.getSource('myareas').setData({ type: 'FeatureCollection', features: F });
   }
 
-  // ---------- the drawing screen: a tap drops a point, a finger on a point moves it
+  // ---------- the drawing screen: a tap drops a point, a finger on a point moves it, two quick taps on it take it away
   function start({ id = null, then: next = () => { } } = {}) {
     const was = id && kept.of(id);
     if (!ready || D) return;
     D = { id, name: was ? was.name : '', points: was ? was.points.map(p => [...p]) : [], steps: [], held: -1, next };
-    app.map.touchPitch.disable();
+    app.map.touchPitch.disable(); app.map.doubleClickZoom.disable();
     app.drawing(true, was && box(was.points));
     draw(); shape();
   }
@@ -125,7 +125,7 @@ window.RIDareas = (function () {
   function end(next, saved = null) {
     if (!D) return;
     D = null;
-    app.map.touchPitch.enable();
+    app.map.touchPitch.enable(); app.map.doubleClickZoom.enable();
     app.drawing(false);
     draw(); shape(); next(saved);
   }
@@ -142,10 +142,12 @@ window.RIDareas = (function () {
     if (!D) return;
     const n = P.length, bad = n >= MIN && tangled(P);
     $('#draw-t').textContent = !n ? 'Tap the map to drop points' : bad ? 'The lines cross each other' : n < MIN ? `${n} point${n === 1 ? '' : 's'}` : `${n} points · ${size(P)}`;
-    $('#draw-s').textContent = !n ? 'Go around the edge of the area, one corner at a time.' : bad ? 'Move a point so that they don’t.' : n < MIN ? `At least ${MIN} make an area.` : n >= MAX ? `${MAX} is the most.` : 'Drag a point to move it.';
+    $('#draw-s').textContent = !n ? 'Go around the edge of the area, one corner at a time.' : bad ? 'Move or remove a point so that they don’t.' : n < MIN ? `At least ${MIN} make an area.` : n >= MAX ? `${MAX} is the most.` : 'Drag a point to move it, double-tap to remove it.';
     $('#draw-bar [data-draw="undo"]').disabled = !D.steps.length;
     $('#draw-bar [data-draw="done"]').disabled = n < MIN || bad;
   }
+  /** Two taps on a point take it away when each is shorter than this, and the time between them too. */
+  const TAP_MS = 400;
   const step = () => { D.steps.push(D.points.map(p => [...p])); };
   /** The point under a finger, at most 26 px away. */
   function under(at) {
@@ -177,18 +179,27 @@ window.RIDareas = (function () {
   }
   function hold(e) {
     if (!D || e.points && e.points.length > 1) return;
-    const i = under(e.point); if (i < 0) return;
+    const i = under(e.point), touch = e.type === 'touchstart'; if (i < 0) return;
     e.preventDefault();   // the map stays where it is
-    const map = app.map, touch = e.type === 'touchstart', kinds = touch ? ['touchmove', 'touchend', 'touchcancel'] : ['mousemove', 'mouseup'];
+    if (!touch && performance.now() - D.finger < 1000) return;   // a phone sends each tap once more as a mouse: not a second tap
+    const map = app.map, kinds = touch ? ['touchmove', 'touchend', 'touchcancel'] : ['mousemove', 'mouseup'];
     const [y, x] = D.points[i], p = map.project([x, y]), dx = p.x - e.point.x, dy = p.y - e.point.y;   // the point keeps its place under the finger
+    const down = performance.now(), twice = D.tapped && D.tapped.p === D.points[i] && down - D.tapped.at < TAP_MS;
     let moved = false;
     D.held = i; app.haptic(); shape();
     const move = m => {
       if (!D) return done();
-      if (!moved) { if (Math.hypot(m.point.x - e.point.x, m.point.y - e.point.y) < 4) return; step(); moved = true; }
+      if (!moved) { if (Math.hypot(m.point.x - e.point.x, m.point.y - e.point.y) < (touch ? 8 : 4)) return; step(); moved = true; }
       D.points[i] = round(map.unproject([m.point.x + dx, m.point.y + dy])); shape();
     };
-    const done = () => { map.off(kinds[0], move); for (const k of kinds.slice(1)) map.off(k, done); if (D) { D.held = -1; D.let = performance.now(); shape(); } };
+    const done = u => {
+      map.off(kinds[0], move); for (const k of kinds.slice(1)) map.off(k, done);
+      if (!D) return;
+      const now = performance.now(), tapped = !moved && now - down < TAP_MS && u && u.type !== 'touchcancel';
+      D.held = -1; D.let = now; D.tapped = null; if (touch) D.finger = now;
+      if (tapped && twice) { step(); D.points.splice(i, 1); } else if (tapped) D.tapped = { p: D.points[i], at: now };
+      shape();
+    };
     map.on(kinds[0], move); for (const k of kinds.slice(1)) map.on(k, done);
   }
   function finish() {

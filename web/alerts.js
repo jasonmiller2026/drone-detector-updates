@@ -3,7 +3,7 @@
    detector hears (AlertChoice), the cloud for the rest (phones.set). */
 'use strict';
 window.RIDalerts = (function () {
-  const A = window.Android, KEY = 'rid.alerts', $ = s => document.querySelector(s);
+  const A = window.Android, IPHONE = !!A && A.platform === 'ios', KEY = 'rid.alerts', $ = s => document.querySelector(s);
   const none = () => ({ drones: 'all', some: [], areas: [] });
   let c = none(), told = null, then = () => { };
   try {
@@ -49,7 +49,7 @@ window.RIDalerts = (function () {
         : '<div class="set-sub ar-none">Only drones with a name can be chosen. Press a drone on the map, then “Name this drone”.</div>');
     $('#alert-areas').innerHTML = '<h3 class="grp-h">When a drone flies over my area</h3>'
       + areas.map(a => row(`data-alert-area="${esc(a.id)}"`, a.name, RIDareas.size(a.points), c.areas.includes(a.id))).join('')
-      + `<div class="set-sub ar-none">${areas.length ? 'It says which area, and has a sound of its own.' : RIDareas.may() ? 'Draw your farm, a field or a yard to get a separate alert when a drone flies over it.' : 'No areas yet. Only an owner or admin of this account can draw areas.'}</div>`
+      + `<div class="set-sub ar-none">${areas.length ? IPHONE ? 'It says which area, has a sound of its own, and comes through Do Not Disturb if “Time Sensitive Notifications” is on in your iPhone’s Focus settings.' : 'It says which area, and has a sound of its own.' : RIDareas.may() ? 'Draw your farm, a field or a yard to get a separate alert when a drone flies over it.' : 'No areas yet. Only an owner or admin of this account can draw areas.'}</div>`
       + (areas.length || !RIDareas.may() ? '' : '<div class="set-buttons"><button class="btn" data-area-new>Draw an area</button></div>');
   }
   $('#settings').addEventListener('click', e => { const b = e.target.closest('[data-alert-way]'); if (b) { RIDset.haptic(); set({ drones: b.dataset.alertWay }); } });
