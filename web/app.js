@@ -93,6 +93,7 @@
 
   const ICON = {
     search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.7"/><path d="M15.5 15.5 20.7 20.7"/></svg>',
+    out: '<svg class="out" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg>',
     bellOff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.7 4.200A6 6 0 0 1 18 9c0 3.200.7 5.200 1.500 6.500M6.300 7.500C6.100 8 6 8.500 6 9c0 5-1.800 6.700-2.500 8H17M10 20.500a2.300 2.300 0 0 0 4 0M3.500 3.500l17 17"/></svg>',
     person: '<svg viewBox="0 0 24 24" fill="#fff"><circle cx="12" cy="7.3" r="3.7"/><path d="M4.3 20.6c.7-4.3 3.7-6.8 7.7-6.8s7 2.5 7.7 6.8z"/></svg>',
     // map pilot: a standing person holding a controller, in the drone's colour (Jason: "just a human icon, not a big round blob")
@@ -1880,11 +1881,11 @@
       if (!m) {
         const el = document.createElement('div');
         el.className = 'm-det'; el.setAttribute('role', 'button');
-        el.innerHTML = '<img src="img/shield-mark.png" alt=""><div class="tag"></div>';
+        el.innerHTML = '<img src="img/map-mark.svg" alt=""><div class="tag"></div>';
         const scan = document.createElement('div'); scan.className = 'm-scan'; scan.innerHTML = '<i></i>';
         m = { el, tag: el.querySelector('.tag'), scan };
         m.radar = new maplibregl.Marker({ element: scan, anchor: 'center', pitchAlignment: 'map', rotationAlignment: 'map', subpixelPositioning: true }).setLngLat([p.lon, p.lat]).addTo(map);   // flat on the ground, under every icon
-        el.addEventListener('click', e => { e.stopPropagation(); haptic(); toDetectors(m.all); });
+        el.addEventListener('click', e => { e.stopPropagation(); openDetectors(m.all); });
         m.marker = new maplibregl.Marker({ element: el, anchor: 'center', subpixelPositioning: true }).setLngLat([p.lon, p.lat]).addTo(map);
         mk.det.set(id, m);
       }
@@ -2038,11 +2039,10 @@
     if (home.auto && all.map(p => p.serial).join() !== home.key) return around(all, OPEN_M, 900, true);   // one was switched on or off
     goAlong();
   }
-  /** Tapped: the 33 miles around it; tapped again: its whole radar. */
-  function toDetectors(all) {
-    if (camLocked()) setCam('free', true);
-    const near = 1.1 * Math.max(...all.map(reach));
-    around(all, home && home.m === OPEN_M && home.key === all.map(p => p.serial).join() ? near : OPEN_M, 900, false);
+  /** Tapped: its page, the one from "My drone detectors". Several that share an icon: that list. */
+  function openDetectors(all) {
+    haptic(); syncSettings(); setBody.scrollTop = 0;
+    if (all.length > 1) RIDmine.open(); else RIDmine.show(all[0].serial);
   }
   /** Until a drone detector says where it is: the drones and their pilots, wherever the phone is. The phone's own spot only when there
    *  is nothing else to show. */
@@ -2859,7 +2859,7 @@
     inner.querySelector('.reg-card').classList.toggle('hidden', !reg);
     if (reg) {
       setF(inner, 'regto', esc(reg.v)); setF(inner, 'regsub', esc(reg.sub));
-      setF(inner, 'regfind', reg.search ? `<a class="btn" href="https://www.google.com/search?q=${encodeURIComponent(reg.search)}" target="_blank">${ICON.search}Search Google</a>` : '');
+      setF(inner, 'regfind', reg.search ? `<a class="btn web" href="https://www.google.com/search?q=${encodeURIComponent(reg.search)}" target="_blank">${ICON.search}Search Google${ICON.out}</a>` : '');
     }
     const drive = inner.querySelector('[data-f="drivebtn"]');
     if (hasPilot(d)) {
@@ -2953,7 +2953,7 @@
 
   // ------------------------------------------------------------------ status + banner
   const hhList = () => ((S.liveSt || S.st || {}).handhelds || {}).list || [];
-  const hhName = key => (hhList().find(h => h.key === key) || {}).name || hhNames[key] || 'Drone detector';
+  const hhName = key => window.RIDmine.called((hhList().find(h => h.key === key) || {}).name || hhNames[key]);
   function renderStatus() {
     const st = S.rp && S.liveSt ? S.liveSt : S.st, u = st.usb || {};
     alertsRow(st);
@@ -3505,7 +3505,7 @@
   function heardName(k) {
     const d = mineList().find(x => x.serial === k); if (d) return d.name;
     for (const c of RPD.cloud.values()) { const f = c.flights.find(x => x.by[0] === k); if (f) return f.name; }
-    return hhNames[k] || { usb: 'USB receiver', board: 'USB receiver', rider: 'RIDER', phone: 'This phone' }[k] || k;
+    return (hhNames[k] && window.RIDmine.called(hhNames[k])) || { usb: 'USB receiver', board: 'USB receiver', rider: 'RIDER', phone: 'This phone' }[k] || k;
   }
   function pastSources() {   // key -> name: the paired ones, the account's, then whatever else heard a saved flight
     const keys = new Set(hhList().map(h => h.serial).filter(Boolean));
@@ -4225,7 +4225,7 @@
     setKeyboard(h) { keyboard = h; fitKeyboard(); },   // Android: how much of the screen its keyboard covers, 0 when it is away
     /** A tapped alert. The drone may not be here yet: the app has just opened, or only the cloud heard it. */
     /** Tapped news of a drone detector: its page. */
-    detector(serial) { RIDareas.stop(); if (window.RIDmine) { haptic(); syncSettings(); setBody.scrollTop = 0; RIDmine.show(serial); } },
+    detector(serial) { RIDareas.stop(); if (window.RIDmine) openDetectors([{ serial }]); },
     select(id) { RIDareas.stop(); if (S.rp) stopReplay(true); allOff(); S.want = { id: id.toUpperCase(), until: Date.now() + 60000 }; openWanted(); },
     back() {
       if (RIDareas.drawing()) { RIDareas.leave(); return true; }

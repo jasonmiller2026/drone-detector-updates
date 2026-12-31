@@ -81,7 +81,7 @@ window.RIDpdf = (() => {
     obj(2, `<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((p, i) => `${first + i * 2} 0 R`).join(' ')}] >>`);
     obj(3, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
     obj(4, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
-    obj(5, `<< /Title ${str(title)} /Producer (Drone Lookout) /CreationDate (D:${new Date(at * 1000).toISOString().replace(/\D/g, '').slice(0, 14)}Z) >>`);
+    obj(5, `<< /Title ${str(title)} /Producer (Drone Detector Pro) /CreationDate (D:${new Date(at * 1000).toISOString().replace(/\D/g, '').slice(0, 14)}Z) >>`);
     pages.forEach((ops, i) => {
       const id = first + i * 2, body = bytes(ops.join('\n')), used = [...ops.pics].map(k => `/P${k} ${pic0 + k} 0 R`).join(' ');
       obj(id, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PW} ${PH}] /Contents ${id + 1} 0 R /Resources << /Font << /R 3 0 R /B 4 0 R >>${used ? ` /XObject << ${used} >>` : ''} >> >>`);
@@ -200,7 +200,7 @@ window.RIDpdf = (() => {
     let y = M + 16;
     for (const l of wrap(r.title, IN, 20, true)) { D.text(M, y, l, { size: 20, bold: true }); y += 23; }
     D.text(M, y - 4, `${r.range} · ${r.count}`, { size: 11, max: IN }); y += 11;
-    D.text(M, y - 1, `Made ${r.made} with Drone Lookout. Times are ${r.zone}.`, { size: 8.5, color: SOFT, max: IN }); y += 9;
+    D.text(M, y - 1, `Made ${r.made} with Drone Detector Pro. Times are ${r.zone}.`, { size: 8.5, color: SOFT, max: IN }); y += 9;
     if (V[0]) { drawMap(D, M, y, V[0], put[0] == null ? null : put[0], r, mapped, false); y += V[0].h + 12; }
     if (V[0]) {
       let x = M; const key = (draw, s) => { draw(x + 4); x += 12 + D.text(x + 12, y, s, { size: 8, color: SOFT }) + 14; };
@@ -225,7 +225,7 @@ window.RIDpdf = (() => {
       y += 17; D.line([[M, y], [PW - M, y]], RULE, 0.5); y += 12;
     }
     const about = [
-      'Everything about a drone here is what the drone itself sent by radio (Remote ID) and a drone detector received: serial number, position, height, speed and the pilot’s position. Drone Lookout did not measure any of it.',
+      'Everything about a drone here is what the drone itself sent by radio (Remote ID) and a drone detector received: serial number, position, height, speed and the pilot’s position. Drone Detector Pro did not measure any of it.',
       'Heights are above the place the drone took off, not above the ground under it. Times are when a message was received.',
       `Drones that send no Remote ID, or were too far from a drone detector, are not in this report, and neither are flights left out when it was made${mapped.length < sum ? '. A drone that sent no position is listed, but cannot be placed on the map' : ''}.`,
     ];

@@ -1,4 +1,4 @@
-/* Drone Lookout - which drone picture a model name gets, and the picture built from it (spec see-drones-nearby.md).
+/* Drone Detector Pro - which drone picture a model name gets, and the picture built from it (spec see-drones-nearby.md).
    The pictures in drones/ come from research/drone-drawings through tools/make_drone_pictures.py.
    Only a name that means one drone is listed, with two exceptions Jason chose: the serial numbers DJI gave to two sprayers at once,
    "T50 or T25" and "T40 or T20P", get the T50's and the T40's picture, and the plate names both. "T30 or T10" keeps the picture app.js

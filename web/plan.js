@@ -24,7 +24,7 @@ window.RIDplan = function ({ ask, tell, me, look, esc }) {
   const zone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch (e) { return 'UTC'; } };
   const day = t => new Date(t).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
   const money = c => '$' + (c / 100).toLocaleString('en-US', { minimumFractionDigits: c % 100 ? 2 : 0, maximumFractionDigits: 2 });
-  const nameOf = serial => { const d = window.RIDmine.list().find(x => x.serial === serial); return d && d.name || 'Drone detector'; };
+  const nameOf = serial => { const d = window.RIDmine.list().find(x => x.serial === serial); return d ? d.name : 'Recon'; };
   const list = names => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
   const btn = (act, text, more = '') => `<button type="button" class="btn${more.includes('primary') ? ' primary' : ''}" data-plan="${act}"${busy || more.includes('off') ? ' disabled' : ''}>${text}</button>`;
   const buttons = (...b) => b.some(Boolean) ? `<div class="set-buttons">${b.join('')}</div>` : '';

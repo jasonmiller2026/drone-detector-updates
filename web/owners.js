@@ -1,4 +1,4 @@
-/* Drone Lookout - who a drone is registered to, from the FAA's public registry of aircraft (spec check-a-drone.md, drone-12).
+/* Drone Detector Pro - who a drone is registered to, from the FAA's public registry of aircraft (spec check-a-drone.md, drone-12).
    Our cloud has the copy (cloud/src/registry.ts) and answers for one drone at a time, by the serial number the drone sends, to anyone
    who is signed in. cloud.js gives the way to ask; app.js calls card() while it draws a drone's page. */
 'use strict';

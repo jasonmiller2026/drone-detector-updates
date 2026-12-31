@@ -1,4 +1,4 @@
-/* Drone Lookout - property lines and owner names (Settings > Shown on the map > Property lines), for the whole country.
+/* Drone Detector Pro - property lines and owner names (Settings > Shown on the map > Property lines), for the whole country.
    Our cloud hands out the records as zoom-14 map squares (cloud/src/parcels.ts says where it gets them and what it leaves
    out), to anyone who is signed in. Loaded only when zoomed in, and kept on the phone.
    app.js makes one of these and calls layers(), refresh(), lines() and at(); cloud.js gives it the way to our cloud. */

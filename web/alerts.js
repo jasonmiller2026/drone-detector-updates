@@ -1,4 +1,4 @@
-/* Drone Lookout - the Notifications page: what alerts this phone (spec get-a-new-drone-alert.md, alert-27 to alert-35).
+/* Drone Detector Pro - the Notifications page: what alerts this phone (spec get-a-new-drone-alert.md, alert-27 to alert-35).
    To start with that is everything. With "Everything" off it is each thing switched on here: the drones a drone detector hears, the drones
    chosen by hand, new drones. A drone over a chosen area alerts either way. Each phone has its own choice. The phone app goes by it for what
    its own drone detector hears (AlertChoice), the cloud for the rest (phones.set). */

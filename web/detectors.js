@@ -1,4 +1,4 @@
-/* Drone Lookout - "My drone detectors" in the menu: the ones paired with this phone and the ones in the signed-in account, in one
+/* Drone Detector Pro - "My drone detectors" in the menu: the ones paired with this phone and the ones in the signed-in account, in one
    list, with a page for each (spec manage-my-handhelds.md, use-the-handheld-receiver.md, join-a-wi-fi-network.md).
    app.js gives it the Settings panel (window.RIDset) and calls tick(); cloud.js gives it the account (RIDmine.cloud). */
 'use strict';
@@ -123,13 +123,15 @@ window.RIDmine = (function () {
   // ------------------------------------------------------------------ one list: this phone's and the account's
   const phone = () => state().handhelds || null;
   const paired = () => (phone() || {}).list || [];
+  /** Every detector sold so far is the Recon, the one that is carried. It still says "Drone Detector <serial>" over Bluetooth. */
+  const called = name => String(name || '').replace(/^Drone Detector( Pro)?( Recon)?(?= |$)/i, 'Recon') || 'Recon';
   const linked = x => !!x.link && x.link.state === 'approved';
   function every() {
     const by = new Map();
     for (const l of paired()) by.set(l.key, { key: l.key, serial: l.serial || '', link: l, acct: null });
     for (const d of (signedIn() && ui.all) || []) { const x = by.get(d.serial); if (x) x.acct = d; else by.set(d.serial, { key: d.serial, serial: d.serial, link: null, acct: d }); }
     const rank = x => linked(x) ? 0 : x.link ? 1 : 2;
-    for (const x of by.values()) x.name = (x.acct && x.acct.name) || (x.link && x.link.name) || 'Drone detector';
+    for (const x of by.values()) x.name = called((x.acct && x.acct.name) || (x.link && x.link.name));
     return [...by.values()].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, undefined, { numeric: true }) || (a.key < b.key ? -1 : 1));
   }
   const find = k => every().find(x => x.key === k);
@@ -316,13 +318,13 @@ window.RIDmine = (function () {
   let pairing = '';   // the one tapped: its page opens once it is paired
   function pairHtml() {
     const p = phone(); if (!p) return cloud ? '' : card('<div class="set-key"><div class="set-sub">Pairing a drone detector needs the phone app.</div></div>');
-    const a = p.adding, found = p.found || [], off = { 'no-permission': IOS ? 'Allow Bluetooth for Drone Lookout in the iPhone’s Settings to pair one.' : 'Allow Nearby devices to pair one.', 'no-location': 'Allow Location, set to Precise, to pair one.', 'bluetooth-off': 'Turn on Bluetooth to pair one.',
+    const a = p.adding, found = p.found || [], off = { 'no-permission': IOS ? 'Allow Bluetooth for Drone Detector Pro in the iPhone’s Settings to pair one.' : 'Allow Nearby devices to pair one.', 'no-location': 'Allow Location, set to Precise, to pair one.', 'bluetooth-off': 'Turn on Bluetooth to pair one.',
       'location-off': 'Turn on Location to pair one.', 'no-bluetooth': 'This phone has no Bluetooth.' }[p.radio];
     const busy = a && !['rejected', 'old-app', 'lost'].includes(a.state);
     let h = '<div class="set-name">Pair one with this phone</div><div class="set-sub">Hold the pair button on the drone detector for 5 seconds, until its light flashes blue, then tap it below. No cell signal needed.</div>';
     if (off) h += bad(off) + (/^no-(perm|loc)/.test(p.radio) && window.Android.allowDetector ? buttons(btn('allow', IOS ? 'Open Settings' : 'Allow', 'primary')) : '');
-    else if (busy) h += `<div class="hh-list"><div class="hh-row"><b>${esc(a.name || 'Drone detector')}</b><span>Pairing…</span></div></div>`;
-    else if (p.picking) h += '<div class="hh-list">' + (found.length ? found.map(f => `<button class="hh-row" data-dd-pick="${esc(f.addr)}"><b>${esc(f.name)}</b><span class="${f.window ? 'hh-ready' : ''}">${
+    else if (busy) h += `<div class="hh-list"><div class="hh-row"><b>${esc(called(a.name))}</b><span>Pairing…</span></div></div>`;
+    else if (p.picking) h += '<div class="hh-list">' + (found.length ? found.map(f => `<button class="hh-row" data-dd-pick="${esc(f.addr)}"><b>${esc(called(f.name))}</b><span class="${f.window ? 'hh-ready' : ''}">${
       f.window ? 'Ready to pair' : f.window === false ? 'Hold its pair button' : bars(f.rssi)}</span></button>`).join('') : '<div class="set-sub">Looking for drone detectors…</div>') + '</div>';
     h += bad((a && !busy && (a.note || (a.state === 'old-app' ? 'Update the app to use this drone detector.' : ''))) || p.note || ui.addNote);
     if (!off && !busy && !p.picking) h += buttons(btn('look', 'Look again'));
@@ -350,7 +352,7 @@ window.RIDmine = (function () {
     const rx = h.rx.map(([n, v, f]) => stopped(v) ? red(`${n} receiver down${f.length ? ` (${f.join(', ')})` : ''}`) : `${n} receiver ${v === 'ok' ? 'OK' : 'not reported yet'}`).join(' · ');
     const s = signalOf(x), b = h.bat && (on || !d.silent) ? h.bat : null;
     const battery = !b ? '' : batteryIcon(b.pct) + (b.pct == null ? 'No battery level · it still hears drones' : `Battery ${b.pct}%${b.charging ? ', charging' : ''}`);
-    const lines = [l || phone() ? linkWord(l) + heard : '', cloudWord, battery, s ? signalIcon(s) + signalWord(s) : '', rx, ...graveOf(h).filter(w => !h.rx.some(r => stopped(r[1]) && w.startsWith(r[0] + ' receiver'))).map(red), ...minorOf(h), [x.serial ? `Serial ${esc(x.serial)}` : '', d && !on && h.sw ? `software ${esc(h.sw)}` : ''].filter(Boolean).join(' · ')];
+    const lines = [l || phone() ? linkWord(l) + heard : '', cloudWord, battery, s ? signalIcon(s) + signalWord(s) : '', rx, ...graveOf(h).filter(w => !h.rx.some(r => stopped(r[1]) && w.startsWith(r[0] + ' receiver'))).map(red), ...minorOf(h), ['Drone Detector Pro Recon', x.serial ? `serial ${esc(x.serial)}` : '', d && !on && h.sw ? `software ${esc(h.sw)}` : ''].filter(Boolean).join(' · ')];
     const beep = on || (planned(x) && canChange());
     let t = `<div class="hh-ok">${lines.filter(Boolean).join('<br>')}</div>`;
     if (l && l.state === 'full') t += `<div class="set-sub dd-gap">This phone is connected to as many drone detectors as its Bluetooth can hold. This one connects by itself when a place is free.</div>`;
@@ -810,8 +812,8 @@ window.RIDmine = (function () {
   const LOCK = '<svg class="lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2" fill="currentColor"/><path d="M8 11V8a4 4 0 0 1 8 0v3" stroke="currentColor" stroke-width="2" fill="none"/></svg>';
   let wifiAddr = '', wifiPick = null, wifiAt = 0, wifiWaits = false;   // wifiWaits: opened with no Bluetooth link yet
   /** What it takes to get the link the search needs. */
-  const REACH = { 'bluetooth-off': 'Turn on this phone’s Bluetooth.', 'no-permission': IOS ? 'Allow Bluetooth for Drone Lookout in the iPhone’s Settings.' : 'Allow Nearby devices for Drone Lookout in the phone’s settings.',
-    'no-location': 'Allow Location for Drone Lookout in the phone’s settings.', 'location-off': 'Turn on this phone’s Location.', 'no-bluetooth': 'This phone has no Bluetooth.', 'old-app': 'Update the app.',
+  const REACH = { 'bluetooth-off': 'Turn on this phone’s Bluetooth.', 'no-permission': IOS ? 'Allow Bluetooth for Drone Detector Pro in the iPhone’s Settings.' : 'Allow Nearby devices for Drone Detector Pro in the phone’s settings.',
+    'no-location': 'Allow Location for Drone Detector Pro in the phone’s settings.', 'location-off': 'Turn on this phone’s Location.', 'no-bluetooth': 'This phone has no Bluetooth.', 'old-app': 'Update the app.',
     full: 'This phone is connected to as many drone detectors as its Bluetooth can hold.' };
   const wifiOpen = () => !wifi.classList.contains('hidden');
   function openWifi(x) { wifiAddr = x.link.addr; wifiAt = Date.now(); wifiPick = null; wifiBody.was = null; wifiWaits = !linked(x); if (!wifiWaits) call('wifiOpen', wifiAddr); wifi.classList.remove('hidden'); drawWifi(); }
@@ -887,6 +889,7 @@ window.RIDmine = (function () {
     updatesFrom(address) { newest.from(address); draw(); },
     places, placeDue,
     /** Every drone detector here, linked to this phone or in the account: for the Notifications page. */
+    called,
     mine: () => every().filter(x => x.serial).map(x => ({ serial: x.serial, name: x.name })),
     /** The whole list, from the map's "Live view is off" note. */
     open() { set.open('main'); set.open('mine'); draw(); },

@@ -1,4 +1,4 @@
-/* Drone Lookout - the names people give the drones they hear ("Neighbor’s drone"), by the serial number the drone sends (spec name-a-drone.md).
+/* Drone Detector Pro - the names people give the drones they hear ("Neighbor’s drone"), by the serial number the drone sends (spec name-a-drone.md).
    The account shares them (kept.js). */
 'use strict';
 window.RIDnames = (function () {

@@ -91,7 +91,7 @@ window.RIDpeople = function ({ ask, tell, me, look, esc }) {
     change('people.add', { email: ui.email, role: ui.role }, async said => {
       ui.adding = false; await load();
       ui.ok = said && said.emailed ? `Added. We emailed ${ui.email} how to join.`
-        : `Added, but we didn’t email them. Tell them to open Drone Lookout and sign in as ${ui.email}. The app then asks them to join.`;
+        : `Added, but we didn’t email them. Tell them to open Drone Detector Pro and sign in as ${ui.email}. The app then asks them to join.`;
     });
   });
 

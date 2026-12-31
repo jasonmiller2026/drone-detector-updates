@@ -1,4 +1,4 @@
-/* Drone Lookout - a list everyone in an account shares, with a copy on this phone: the names of drones (names.js) and the areas (areas.js).
+/* Drone Detector Pro - a list everyone in an account shares, with a copy on this phone: the names of drones (names.js) and the areas (areas.js).
    Signed in, the list belongs to the account: a change shows at once and goes to the cloud as soon as there is signal.
    Signed out, it stays on this phone, and goes along into the account it signs in to. cloud.js calls sync() and forget(). */
 'use strict';

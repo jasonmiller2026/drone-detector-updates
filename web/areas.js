@@ -1,4 +1,4 @@
-/* Drone Lookout - the areas people draw on the map by dropping points around them (spec draw-an-area.md): their list, the drawing
+/* Drone Detector Pro - the areas people draw on the map by dropping points around them (spec draw-an-area.md): their list, the drawing
    screen, their outlines on the map, and when a flight was over one. The account shares them (kept.js). app.js calls init(). */
 'use strict';
 window.RIDareas = (function () {
