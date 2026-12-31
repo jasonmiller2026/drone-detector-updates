@@ -253,6 +253,8 @@ body.google .g-only { display: block; }
 .btn { flex: 1; height: 46px; border-radius: 14px; font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 8px; background: rgba(255, 255, 255, .07); border: 1px solid var(--line2); }
 .btn:active { transform: scale(.98); }
 .btn svg { width: 19px; height: 19px; }
+.btn-row:empty { display: none; }
+.btn-row a.btn { color: inherit; text-decoration: none; white-space: nowrap; }
 .btn.primary { background: linear-gradient(180deg, #8b6cf6, #7048e8); border-color: rgba(255, 255, 255, .18); color: #fff; box-shadow: 0 8px 22px rgba(112, 72, 232, .35); }
 .btn.on { background: rgba(255, 122, 26, .9); border-color: rgba(255, 160, 90, .9); color: #fff; }
 .btn[disabled] { opacity: .45; }

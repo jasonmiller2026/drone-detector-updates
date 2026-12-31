@@ -42,6 +42,8 @@ window.RIDowners = (function () {
         v: d.owner || 'Owner not shown',
         sub: [d.owner && KIND[d.kind], d.n, [d.maker, d.model].filter(Boolean).join(' '), from].filter(Boolean).join(' · ')
           + (d.valid ? '' : '. The FAA doesn’t list this registration as valid.'),
+        // What "Search Google" looks for. Never a person: such a search leads to home addresses (spec drone-23).
+        ...(d.owner && ['company', 'partnership', 'government'].includes(d.kind) && { search: d.owner }),
       };
     },
   };

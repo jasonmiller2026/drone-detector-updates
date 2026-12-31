@@ -92,6 +92,7 @@
   function haptic() { try { A && A.haptic(); } catch (e) { } }
 
   const ICON = {
+    search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.7"/><path d="M15.5 15.5 20.7 20.7"/></svg>',
     bellOff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.7 4.200A6 6 0 0 1 18 9c0 3.200.7 5.200 1.500 6.500M6.300 7.500C6.100 8 6 8.500 6 9c0 5-1.800 6.700-2.500 8H17M10 20.500a2.300 2.300 0 0 0 4 0M3.500 3.500l17 17"/></svg>',
     person: '<svg viewBox="0 0 24 24" fill="#fff"><circle cx="12" cy="7.3" r="3.7"/><path d="M4.3 20.6c.7-4.3 3.7-6.8 7.7-6.8s7 2.5 7.7 6.8z"/></svg>',
     // map pilot: a standing person holding a controller, in the drone's colour (Jason: "just a human icon, not a big round blob")
@@ -2775,7 +2776,7 @@
       <div class="card spark"><div class="lbl" data-f="sparklbl">Height, last 10 min</div><div data-f="spark"></div></div>
     </div>
     <div class="card as-card land-card hidden" style="margin-bottom:12px"><div class="lbl">Property under the drone</div><div class="v" data-f="parcel"></div><div class="sub" data-f="parcelsub"></div></div>
-    <div class="card as-card reg-card hidden" style="margin-bottom:12px"><div class="lbl">Registered to</div><div class="v" data-f="regto"></div><div class="sub" data-f="regsub"></div></div>
+    <div class="card as-card reg-card hidden" style="margin-bottom:12px"><div class="lbl">Registered to</div><div class="v" data-f="regto"></div><div class="sub" data-f="regsub"></div><div class="btn-row" data-f="regfind"></div></div>
     <div class="grid3">
       <div class="card"><div class="lbl">Above ground</div><div class="val md" data-f="agl"></div></div>
       <div class="card"><div class="lbl">Sea level</div><div class="val md" data-f="msl"></div></div>
@@ -2856,7 +2857,10 @@
     if (land) { setF(inner, 'parcel', esc(land.v)); setF(inner, 'parcelsub', esc(land.sub)); }
     const reg = d.demo || S.rp && S.rp.f.day === 'demo' ? null : RIDowners.card(d.serial);
     inner.querySelector('.reg-card').classList.toggle('hidden', !reg);
-    if (reg) { setF(inner, 'regto', esc(reg.v)); setF(inner, 'regsub', esc(reg.sub)); }
+    if (reg) {
+      setF(inner, 'regto', esc(reg.v)); setF(inner, 'regsub', esc(reg.sub));
+      setF(inner, 'regfind', reg.search ? `<a class="btn" href="https://www.google.com/search?q=${encodeURIComponent(reg.search)}" target="_blank">${ICON.search}Search Google</a>` : '');
+    }
     const drive = inner.querySelector('[data-f="drivebtn"]');
     if (hasPilot(d)) {
       const pd = hasPos(d) ? dist(d.pilotLat, d.pilotLon, d.lat, d.lon) : null;
