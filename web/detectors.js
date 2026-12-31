@@ -98,11 +98,12 @@ window.RIDmine = (function () {
   const LIST_MS = 60000, WAIT_MS = 3000, BEEP_TRIES = 16, OLD_MS = 600000, LOST_SHOW_MS = 60000, PHONE_SHOW_MS = 120000, ROWS = 2;   // ROWS: how many the menu shows
   // How often each is asked where it is, on the go and standing still (manage-13). Over Bluetooth again only after its answer, or LOST_MS without one.
   // Through the cloud: how long to the next look after an answer, or while one is on its way (the cloud asks a drone detector every 5 s or 30 s at most).
-  const NEAR_MS = { go: 900, still: 5000 }, LOST_MS = { go: 3000, still: 10000 }, HOLD_MS = 3000, GO_M = 25, FAR_MS = { go: 3000, still: 15000, answer: 2000 }, FIRST_TRIES = 16, TRIES = 3;
+  const NEAR_MS = { go: 900, still: 5000 }, LOST_MS = { go: 3000, still: 10000 }, HOLD_MS = 3000, GO_M = 25, FAR_MS = { go: 3000, still: 30000, answer: 2000 }, FIRST_TRIES = 16, TRIES = 3;
   // Where this phone is, for one next to it with no GPS (manage-17): how old and how rough it may be, how far Bluetooth reaches, from what speed (m/s) it drives, and how often a new spot goes to the cloud.
   const ME_MS = 30000, ME_M = 100, REACH_M = 100, DRIVE = 5, TELL_MS = 5000;
   const SETTINGS = { led_pct: ['Light brightness', 'Dim', 'Bright'], buzzer_pct: ['Buzzer loudness', 'Quiet', 'Loud'], beep_new: ['Beep on a new drone'] };
   const NO_PLAN = 'This account has no cloud plan. Without one a drone detector sends nothing to the cloud, so it can only be seen and changed on a phone connected to it.';
+  const NOT_COVERED = 'This drone detector has no cloud plan. It sends nothing to the cloud, so it can only be seen and changed on a phone connected to it.';
   const NOT_YOU = 'Only an owner or admin of this account can change its drone detectors.';
   const CHEV = '<svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const PLUS = '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>';
@@ -117,7 +118,7 @@ window.RIDmine = (function () {
   let sel = null;                       // the one whose page is open: { key, addr }
   let say = { note: '', beep: '', busy: '' };   // what its page says about the last thing asked of it
   let hold = 0, turn = 0, asking = 0;   // no redraw before `hold`; an answer for an earlier page or question is dropped
-  const signedIn = () => !!cloud && cloud.signedIn(), hasPlan = () => cloud.hasPlan(), canChange = () => !cloud || !cloud.signedIn() || cloud.canChange();
+  const signedIn = () => !!cloud && cloud.signedIn(), hasPlan = () => cloud.hasPlan(), planned = x => !!x.acct && hasPlan() && x.acct.cloud !== false, canChange = () => !cloud || !cloud.signedIn() || cloud.canChange();
 
   // ------------------------------------------------------------------ one list: this phone's and the account's
   const phone = () => state().handhelds || null;
@@ -164,7 +165,7 @@ window.RIDmine = (function () {
   const CLOUD_PATH = 'M7 18.8a4.6 4.6 0 0 1-.5-9.2 6 6 0 0 1 11.4 1.3 4 4 0 0 1-.6 7.9z';
   const CLOUD_OFF = `<svg class="path cloud-off" viewBox="0 0 24 24" role="img" aria-label="Not connected via cloud" stroke-width="2.2" stroke-linejoin="round"><path d="${CLOUD_PATH}"/></svg>`;
   const CLOUD = `<svg class="path cloud-on" viewBox="0 0 24 24" role="img" aria-label="Connected via cloud" fill="none" stroke-linecap="round" stroke-linejoin="round"><path class="sky" d="${CLOUD_PATH}" stroke-width="2.2"/><path d="M8.2 13.6l2.7 2.7 4.7-5" stroke="#fff" stroke-width="2.3"/></svg>`;
-  const viaCloud = x => !!x.acct && hasPlan() && x.acct.online && !x.acct.silent && !cloud.offline();
+  const viaCloud = x => planned(x) && x.acct.online && !x.acct.silent && !cloud.offline();
   const pathIcons = (bt, net) => (bt ? NEAR : '') + (net ? CLOUD : '');
   // ---------- battery and signal, for each detector (manage-4); the header shows the signal of an only one (hand-20)
   const batteryIcon = pct => `<svg class="path batt${pct == null ? ' none' : pct <= 10 ? ' flat' : pct <= 20 ? ' low' : ''}" viewBox="0 0 30 24" role="img" aria-label="Battery" fill="none"><rect x="2" y="5.5" width="22" height="13" rx="3.6" stroke="currentColor" stroke-width="2"/><path d="M27 10v4" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>${
@@ -181,7 +182,50 @@ window.RIDmine = (function () {
     if (!linked(x)) return far;
     const net = (x.link.hb || {}).net || {};
     if (net.via === 'wifi') return far && far.kind === 'Wi-Fi' ? far : null;   // over Bluetooth it doesn't say how strong its Wi-Fi is
-    return signal('cell', net.lte_rsrp) || (net.lte === 'searching' ? { kind: 'cell', level: 0 } : null);
+    return signal('cell', net.lte_rsrp) || (net.lte === 'searching' || net.lte === 'refused' ? { kind: 'cell', level: 0 } : null);
+  }
+  // ---------- its own connection to the cloud. It is off until a cloud plan covers it, and only a phone linked to it can switch it on (cloud-18);
+  // our cloud switches it off when the plan ends (cloud-19). So a phone that finds it off asks the cloud again before it switches it on.
+  const TRY_MS = 60000, SIM_MS = 86400000, SIM = 'rid.sim';   // it takes one "try now" a minute; a new SIM that is still refused after a day needs us
+  const offSince = new Map(), triedAt = new Map(), justOn = new Set(), inCloud = new Set();
+  let refused = {}; try { refused = JSON.parse(localStorage.getItem(SIM)) || {}; } catch (e) { }   // since when each one's SIM has been refused
+  const netOf = x => (linked(x) && (x.link.hb || {}).net) || {};
+  const simRefused = x => netOf(x).cloud_why === 'sim_refused' || netOf(x).lte === 'refused';
+  function sinceRefused(serial, yes) {
+    if (!!refused[serial] === yes) return;
+    if (yes) refused[serial] = Date.now(); else delete refused[serial];
+    try { if (Object.keys(refused).length) localStorage.setItem(SIM, JSON.stringify(refused)); else localStorage.removeItem(SIM); } catch (e) { }
+  }
+  /** Switches it on, or has it try again at once. */
+  function connect(x) { triedAt.set(x.serial, Date.now()); held = Date.now(); command(x, { cmd: 'settings.set', settings: { cloud_on: true } }); }
+  function switchOn(x) {
+    const s = x.serial, net = netOf(x), can = planned(x) && !cloud.offline();
+    if (!s || net.cloud_on == null) return;   // software that can't switch it, or it hasn't said yet
+    if (simRefused(x)) sinceRefused(s, true); else if (!net.cloud_on || net.lte === 'connected' || net.lte === 'attached') sinceRefused(s, false);
+    if (net.cloud !== 'connected') inCloud.delete(s);
+    else if (!inCloud.has(s)) { inCloud.add(s); if (planned(x) && !x.acct.online) loadList(); }   // its page says so at once
+    if (net.cloud_on) {
+      offSince.delete(s);
+      if (can && justOn.delete(s) && net.cloud !== 'connected') connect(x);   // it was waiting for this plan
+    } else if (!offSince.has(s)) { offSince.set(s, Date.now()); if (signedIn()) loadList(); }
+    else if (can && ui.at > offSince.get(s) && Date.now() - (triedAt.get(s) || 0) >= TRY_MS) { justOn.delete(s); connect(x); }
+  }
+  /** Why it isn't in the cloud, in its own words: only while it is linked to this phone. */
+  function whyNot(x) {
+    const why = planned(x) && netOf(x).cloud_why;
+    return !why ? '' : { sim_refused: 'waiting for cell', off: 'switching it on…', connecting: 'connecting…', no_link: 'no Wi-Fi or cell signal here', no_server: 'our cloud isn’t answering', refused: 'our cloud turned it away' }[why] || 'it isn’t set up for the cloud';
+  }
+  const simLate = x => Date.now() - (refused[x.serial] || Date.now()) > SIM_MS;
+  const simNote = x => !planned(x) || !simRefused(x) ? '' : simLate(x) ? 'Cell still isn’t working after a day. Its SIM card needs a fix from us. Over Wi-Fi it works.'
+    : 'Cell is being switched on. The first time that can take a while. Over Wi-Fi it works already.';
+  /** It has a plan, but its connection is off, and this phone isn't linked to it to switch it on. */
+  const needsPhone = x => planned(x) && !linked(x) && !x.acct.online && (x.acct.off || !x.acct.checkedInAt);
+  /** For the page after a plan started: which ones go online now, and which ones still need the phone. */
+  function goingOnline() {
+    const names = l => l.map(x => x.name).join(', ').replace(/, ([^,]*)$/, ' and $1'), all = every().filter(planned);
+    const now = all.filter(x => netOf(x).cloud_on === false), later = all.filter(needsPhone);
+    return [now.length && `${names(now)} ${now.length > 1 ? 'are' : 'is'} connecting to the cloud now. Keep this app open near ${now.length > 1 ? 'them' : 'it'} for a minute.`,
+      later.length && `${names(later)} ${later.length > 1 ? 'connect' : 'connects'} to the cloud the next time this app is open near ${later.length > 1 ? 'them' : 'it'}.`].filter(Boolean);
   }
   // ---------- what a fault means for its owner. A grave one stops it hearing drones or keeping them (hand-13): red, and in the header.
   // The rest are a plain line on its own page. Its battery-level chip (`gauge`) shows as a battery with no level.
@@ -201,7 +245,7 @@ window.RIDmine = (function () {
   const graveOf = h => [...new Set(h.rx.filter(r => stopped(r[1])).map(r => `${r[0]} receiver down`).concat(h.codes.map(c => GRAVE[c]).filter(Boolean)))];
   const minorOf = h => [...new Set(h.codes.filter(c => !GRAVE[c]).map(c => c in MINOR ? MINOR[c] : 'A part inside isn’t answering').filter(Boolean))];
   const why = e => !e.type ? 'No connection. This needs data.' : e.type === 'NOT_FOUND' ? 'That drone detector isn’t in your account any more.'
-    : e.type === 'FORBIDDEN' ? NO_PLAN : e.type === 'UNAUTHORIZED' ? (cloud.look().catch(() => { }), NOT_YOU) : 'That didn’t work just now. Try again later.';
+    : e.type === 'FORBIDDEN' ? NO_PLAN : e.type === 'CONFLICT' && /no cloud plan/.test(e.message) ? (loadList(), NOT_COVERED) : e.type === 'UNAUTHORIZED' ? (cloud.look().catch(() => { }), NOT_YOU) : 'That didn’t work just now. Try again later.';
 
   /** The header's words for all of them together: { text ('' = the icons say it), dot, icons, on: does any reach this phone,
    *  sky: the words of an empty drone list }. None when there are none. */
@@ -219,7 +263,7 @@ window.RIDmine = (function () {
     }
     const links = show.filter(x => x.link).map(x => x.link.state), acct = show.filter(x => x.acct), last = Math.max(0, ...acct.map(x => x.acct.checkedInAt || 0)), todo = links.find(s => TODO[s] && s !== 'connecting');
     if (!todo && links.some(s => s === 'connecting' || s === 'pairing')) return say('Connecting to the drone detector…', 'warn');
-    const why = todo ? TODO[todo] : acct.length && cloud.offline() ? 'can’t reach the cloud' : acct.length && !hasPlan() && !links.length ? 'no cloud plan'
+    const why = todo ? TODO[todo] : acct.length && cloud.offline() ? 'can’t reach the cloud' : acct.length && !acct.some(planned) && !links.length ? 'no cloud plan'
       : last && hasPlan() ? n > 1 ? 'none connected' : `last seen ${ago(last)}` : links.length ? (n === 1 ? 'looking for it…' : 'looking for them…') : 'never been online';
     if (acct.length && !todo) return say(why[0].toUpperCase() + why.slice(1), 'warn', { icons: CLOUD_OFF });   // the white cloud says it isn't connected
     return say(`${n === 1 ? 'Not' : 'None'} connected · ${why}`, 'warn', { icons: acct.length ? CLOUD_OFF : '' });
@@ -230,21 +274,22 @@ window.RIDmine = (function () {
   const btn = (act, text, more = '') => `<button type="button" class="btn${more.includes('primary') ? ' primary' : ''}${more.includes('danger') ? ' danger' : ''}" data-dd="${act}"${more.includes('off') ? ' disabled' : ''}>${text}</button>`;
   const buttons = (...b) => b.some(Boolean) ? `<div class="set-buttons">${b.join('')}</div>` : '';
   const card = html => `<div class="set-card">${html}</div>`;
-  const choosePlan = () => cloud.choosePlan() ? buttons(btn('plan', 'Choose a plan')) : '';   // whoever pays for the account
+  const choosePlan = () => cloud.choosePlan() ? buttons(btn('plan', 'See the cloud plan')) : '';   // whoever pays for the account
   const note = html => `<div class="set-sub set-note">${html}</div>`;
   /** Draws only what changed, and never under a finger. */
   function put(el, html) { if (el.was !== html && Date.now() >= hold) el.innerHTML = el.was = html; }
 
   const canHide = x => !!x.serial && (x.link ? RIDlive.paired : hasPlan());
-  const canPlace = x => !!x.serial && ((!!x.acct && hasPlan()) || (!!x.link && !!phone().places));   // an older phone app keeps a position to itself
+  const canPlace = x => !!x.serial && (planned(x) || (!!x.link && !!phone().places));   // an older phone app keeps a position to itself
   function row(x, full) {
     const h = health(x), d = x.acct, on = linked(x), sub = (t, red) => `<div class="set-sub${red ? ' hh-bad' : ''}">${t}</div>`;
     const s = signalOf(x), net = viaCloud(x), meters = (on || net ? `<span class="dd-how">${pathIcons(on, net)}</span>` : '') + (h.bat && (on || !d.silent) ? `<span>${batteryIcon(h.bat.pct)}${h.bat.pct == null ? 'No battery level' : h.bat.pct + '%'}</span>` : '') + (s ? `<span>${signalIcon(s)}${s.kind === 'cell' ? 'Cell' : s.kind}</span>` : '');
     const heard = d && (d.silent || !d.checkedInAt ? seen(d) : `Last seen ${ago(d.checkedInAt)}`);
-    let lines = on || net ? '' : (x.link ? sub(shortWord(x.link)) : '') + (d ? sub(CLOUD_OFF + heard, d.silent) : '');
+    let lines = on || net ? '' : (x.link ? sub(shortWord(x.link)) : '') + (!d ? '' : planned(x) ? sub(CLOUD_OFF + heard, d.silent) : sub(CLOUD_OFF + 'No cloud plan'));
     if (meters) lines += `<div class="set-sub dd-meters">${meters}</div>`;
     lines += graveOf(h).map(f => sub(esc(f), true)).join('');
     if (canHide(x) && RIDlive.off(x.serial)) lines += sub('Its drones are hidden');
+    if (on && newest.of(x.link).offer) lines += sub('Update available');
     const live = full && canHide(x) ? `<label class="dd-live"><input type="checkbox" data-dd-live="${esc(x.serial)}" aria-label="Show what ${esc(x.name)} hears on the map"${RIDlive.off(x.serial) ? '' : ' checked'}><span class="sw"></span></label>` : '';
     return `<div class="set go dd-row" role="button" tabindex="0" data-dd-one="${esc(x.key)}"><div><div class="set-name">${esc(x.name)}</div>${lines}</div>${live}${CHEV}</div>`;
   }
@@ -300,16 +345,18 @@ window.RIDmine = (function () {
   function topHtml(x) {
     const h = health(x), d = x.acct, on = linked(x), l = x.link, red = t => `<span class="hh-bad">${esc(t)}</span>`;
     const heard = on && state().t - (l.lastDrone || 0) < 15 ? ' · hearing a drone now' : '';
-    const cloudWord = !d ? '' : viaCloud(x) ? `${CLOUD}Cloud · ${d.checkedInAt ? `checked in ${ago(d.checkedInAt)}` : 'connected'}` : CLOUD_OFF + (d.silent ? red(seen(d)) : d.checkedInAt ? `Not connected to the cloud · last seen ${ago(d.checkedInAt)}` : seen(d));
+    const why = whyNot(x), not = why && `Not connected to the cloud · ${why}`, sim = simNote(x), again = why && !['off', 'connecting', 'no_account'].includes(netOf(x).cloud_why);
+    const cloudWord = !d ? '' : !planned(x) ? CLOUD_OFF + 'No cloud plan' : viaCloud(x) ? `${CLOUD}Cloud · ${d.checkedInAt ? `checked in ${ago(d.checkedInAt)}` : 'connected'}` : CLOUD_OFF + (not ? (d.silent ? red(not) : not) : d.silent ? red(seen(d)) : d.checkedInAt ? `Not connected to the cloud · last seen ${ago(d.checkedInAt)}` : seen(d));
     const rx = h.rx.map(([n, v, f]) => stopped(v) ? red(`${n} receiver down${f.length ? ` (${f.join(', ')})` : ''}`) : `${n} receiver ${v === 'ok' ? 'OK' : 'not reported yet'}`).join(' · ');
     const s = signalOf(x), b = h.bat && (on || !d.silent) ? h.bat : null;
     const battery = !b ? '' : batteryIcon(b.pct) + (b.pct == null ? 'No battery level · it still hears drones' : `Battery ${b.pct}%${b.charging ? ', charging' : ''}`);
     const lines = [l || phone() ? linkWord(l) + heard : '', cloudWord, battery, s ? signalIcon(s) + signalWord(s) : '', rx, ...graveOf(h).filter(w => !h.rx.some(r => stopped(r[1]) && w.startsWith(r[0] + ' receiver'))).map(red), ...minorOf(h), [x.serial ? `Serial ${esc(x.serial)}` : '', d && !on && h.sw ? `software ${esc(h.sw)}` : ''].filter(Boolean).join(' · ')];
-    const beep = on || (d && hasPlan() && canChange());
+    const beep = on || (planned(x) && canChange());
     let t = `<div class="hh-ok">${lines.filter(Boolean).join('<br>')}</div>`;
     if (l && l.state === 'full') t += `<div class="set-sub dd-gap">This phone is connected to as many drone detectors as its Bluetooth can hold. This one connects by itself when a place is free.</div>`;
+    if (sim || needsPhone(x)) t += `<div class="set-sub dd-gap">${sim || 'Open this app near it, connected over Bluetooth, and its cloud connection switches on by itself.'}</div>`;
     t += bad((l && l.note) || '') + bad(say.note) + (say.beep ? `<div class="hh-ok" role="status"><b>${esc(say.beep)}</b></div>` : '');
-    return card(`<div class="set-key">${t}${buttons(l && l.state === 'full' ? btn('connect', 'Connect now', 'primary') : '', beep ? btn('beep', 'Find it (beep)', say.busy === 'beep' ? 'off' : '') : '', mayName(x) ? btn('rename', 'Rename') : '')}</div>`);
+    return card(`<div class="set-key">${t}${buttons(l && l.state === 'full' ? btn('connect', 'Connect now', 'primary') : '', again ? Date.now() - (triedAt.get(x.serial) || 0) < TRY_MS ? btn('net', 'Trying again…', 'off') : btn('net', 'Try again') : '', beep ? btn('beep', 'Find it (beep)', say.busy === 'beep' ? 'off' : '') : '', mayName(x) ? btn('rename', 'Rename') : '')}</div>`);
   }
   // The value just asked for shows at once, until the drone detector has it (or 5 s went by with no answer)
   const want = new Map(), setAck = new Map();   // setAck: its last answer to a change, by address (the phone keeps only the last answer to anything)
@@ -323,7 +370,7 @@ window.RIDmine = (function () {
       return Object.keys(SETTINGS).filter(k => s[k] != null).map(k => ({ key: k, value: now(k, s[k]), line: no && key === k   // cloud-9: "the app says so"
         ? `<div class="hh-note">The drone detector didn't take that change: ${esc(no.replace(/^\w+:/, SETTINGS[k][0] + ' must be'))}. It kept its old setting.</div>` : '' }));
     }
-    if (!x.acct || !hasPlan()) return null;
+    if (!planned(x)) return null;
     const order = Object.keys(SETTINGS);
     return ui.settings && ui.settings.filter(s => SETTINGS[s.key] && s.value != null).sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key)).map(s => ({ key: s.key, value: want.has(s.key) ? want.get(s.key).v : s.waitingFor == null ? s.value : s.waitingFor, real: s.value,
       line: s.waitingFor != null || want.has(s.key) ? '<div class="hh-ok">Waiting for the drone detector</div>' : s.refused && ui.asked.has(s.key) ? '<div class="hh-note">The drone detector didn’t take that change. It kept its old setting.</div>' : '' }));
@@ -340,23 +387,64 @@ window.RIDmine = (function () {
   function settingsHtml(x) {
     const s = settingsOf(x), may = linked(x) || canChange();
     if (s && s.length) return '<div class="set-h">Settings</div>' + card(s.map(r => settingHtml(r, may)).join(''));
-    if (linked(x) || (x.acct && hasPlan() && !s)) return '';   // on their way
-    return note(x.acct && hasPlan() ? 'Its settings show here once it has connected to the cloud.' : 'Its settings show here once it is connected to this phone.');
+    if (linked(x) || (planned(x) && !s)) return '';   // on their way
+    return note(planned(x) ? 'Its settings show here once it has connected to the cloud.' : 'Its settings show here once it is connected to this phone.');
   }
-  // hupdate-10: "Software" shows the version and an update's progress. Updates are meant to come over the air (open-46);
-  // until then a test update file can be sent from here, after five taps on "Software".
+  // hupdate-11: is a newer version out? The list on our update server says (cloud/src/offers.ts); this phone gets the update over its
+  // own internet connection and sends it over Bluetooth. One part of the detector at a time, in this order; its modem's own is never sent.
+  const CHIPS = { s3: '', c5: 'Wi-Fi receiver ', bt: 'Bluetooth receiver ', lte_app: 'cell connection ' };
+  const newest = (() => {
+    const KEY = 'rid.updates', idOf = l => l.serial || l.addr, name = o => `${o.part} ${o.version}`;
+    let from = null, list = null, at = 0, asked = 0, going = {}, kept = {};   // kept: { <serial>: { sent: 's3 1.0.4', bad: ['s3 1.0.3'] } }
+    try { kept = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { }
+    const keep = (id, k) => { kept[id] = k; try { localStorage.setItem(KEY, JSON.stringify(kept)); } catch (e) { } };
+    const newer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number), i = x.findIndex((n, i) => n !== y[i]); return i >= 0 && x[i] > y[i]; };
+    return {
+      from(address) { from = address; },
+      /** Reads the list again when it is older than `old` ms. After a failed try the old one stays, and it waits a minute. */
+      look(old) {
+        const t = Date.now();
+        if (from == null || !window.Android || !window.Android.hhUpdateFetch || t - at < old || t - asked < 60e3) return;
+        asked = t;
+        fetch(from + '/index.json').then(r => r.ok ? r.json() : null).then(j => { if (j && Array.isArray(j.offers)) { list = j.offers; at = Date.now(); draw(); } }).catch(() => { });
+      },
+      /** What to say about one that is connected: { offer } to send next, or { current: true }. Neither while that isn't known, or when it can't take the newest one from here. */
+      of(l) {
+        const fw = l.fw || {}, bad = (kept[idOf(l)] || {}).bad || [];
+        if (!list || !l.takesUpdates || !fw.s3) return {};
+        const out = Object.keys(CHIPS).flatMap(p => list.filter(o => fw[p] && o.part === p && o.model === l.model && o.hw.includes(l.hw) && newer(o.version, fw[p])).sort((a, b) => newer(a.version, b.version) ? -1 : 1));
+        const offer = out.find(o => !newer(o.min, fw[o.part]) && !bad.includes(name(o)));
+        return offer ? { offer } : { current: !out.length };
+      },
+      send(l, o) { going[idOf(l)] = name(o); call('hhUpdateFetch', l.addr, `${from}/${o.path}`, o.size, o.sha256); },
+      /** A version the detector turned down, or gave up on after trying it, is not offered to it again. */
+      watch(l) {
+        const id = idOf(l), u = l.update || {}, own = (l.hb || {}).update || {}, k = kept[id] || {};
+        if (going[id] && u.state === 'sending') { keep(id, { ...k, sent: going[id] }); delete going[id]; return; }
+        const err = u.state === 'failed' ? u.err : (!u.state || u.state === 'none') && own.state === 'failed' ? own.err : '';
+        if (k.sent && ['rolled_back', 'verify'].includes(err)) keep(id, { bad: [...(k.bad || []), k.sent] });
+      },
+    };
+  })();
+  // hupdate-10: "Software" shows the version, whether a newer one is out, and an update's progress.
+  // To test one before it is out, five taps on "Software" let you pick an update file.
   let files = false, taps = 0, tapAt = 0;
+  const BUSY = ['downloading', 'verifying', 'waiting_idle', 'installing'];
   function softwareHtml(x) {
-    const l = x.link, u = l.update || { state: 'none' }, i = u.info || {}, sw = l.fw && l.fw.s3;
-    if (!linked(x) && u.state === 'none') return '';
+    const l = x.link, sent = l.update || { state: 'none' }, own = (l.hb || {}).update, i = sent.info || {}, sw = l.fw && l.fw.s3;
+    if (!linked(x) && sent.state === 'none') return '';
+    const u = sent.state === 'none' && own && BUSY.includes(own.state) ? own : sent;   // it is getting one by itself, from our cloud
+    const { offer, current } = linked(x) && ['none', 'failed', 'done'].includes(u.state) ? newest.of(l) : {};
     const what = i.part ? `${esc(i.part)} software ${esc(i.version)} · ${(i.size / 1048576).toFixed(1)} MB` : '';
-    const line = { ready: `Ready to install: ${what}`, starting: 'Starting the update…', sending: `Sending the update: ${u.pct}%`,
+    const line = { fetching: 'Getting the update…', downloading: `The drone detector is getting an update: ${u.pct || 0}%`, ready: `Ready to install: ${what}`, starting: 'Starting the update…', sending: `Sending the update: ${u.pct}%`,
       waiting: `Waiting for the drone detector to come back (${u.pct}% sent; it carries on where it stopped)`, verifying: 'The drone detector is checking the update…',
       waiting_idle: 'The update installs once no drone has been heard for 60 s.', installing: 'Installing: the drone detector restarts in a moment.',
-      done: `Update finished. The drone detector runs software ${esc(sw || '?')}.` }[u.state] || (sw ? `Version ${esc(sw)}` : '');
-    const b = u.state === 'ready' ? [btn('upd-cancel', 'Cancel'), btn('upd-go', 'Install', 'primary')] : ['starting', 'sending', 'waiting'].includes(u.state) ? [btn('upd-cancel', 'Stop the update')]
-      : ['verifying', 'waiting_idle', 'installing'].includes(u.state) || !files ? [] : [btn('upd-pick', 'Install an update file')];
-    return `<div class="set-key"><div class="set-name" data-dd="sw">Software</div>${line ? `<div class="hh-ok">${line}</div>` : ''}${u.state === 'failed' ? bad(u.error || 'The update failed.') : ''}${buttons(...b)}</div>`;
+      done: `Update finished. The drone detector runs software ${esc(sw || '?')}.` }[u.state] || (sw ? `Version ${esc(sw)}${current ? ' · Up to date' : ''}` : '');
+    const min = offer && Math.ceil(offer.size / 600000);   // it goes over at about 10 KB a second
+    const out = offer ? `<div class="hh-ok">Update available: ${CHIPS[offer.part]}${esc(offer.version)}</div><div class="hh-ok">Takes about ${min} min over Bluetooth. Keep this phone near the drone detector.</div>` : '';
+    const b = u.state === 'ready' ? [btn('upd-cancel', 'Cancel'), btn('upd-go', 'Install', 'primary')] : ['fetching', 'starting', 'sending', 'waiting'].includes(u.state) ? [btn('upd-cancel', 'Stop the update')]
+      : BUSY.includes(u.state) ? [] : [...(files ? [btn('upd-pick', 'Install an update file')] : []), ...(offer ? [btn('upd-now', 'Update now', 'primary')] : [])];
+    return `<div class="set-key"><div class="set-name" data-dd="sw">Software</div>${line ? `<div class="hh-ok">${line}</div>` : ''}${u.state === 'failed' ? bad(u.error || 'The update failed.') : ''}${out}${buttons(...b)}</div>`;
   }
   function moreHtml(x) {
     let h = '';
@@ -364,7 +452,7 @@ window.RIDmine = (function () {
     if (x.serial) h += `<label class="set"><div><div class="set-name">Alert this phone</div><div class="set-sub">When it hears a drone${x.acct ? ', goes offline or its battery is low' : ''}. More is under Notifications.</div></div><input type="checkbox" data-alert-detector="${esc(x.serial)}"${RIDalerts.loud(x.serial) ? ' checked' : ''}><span class="sw"></span></label>`;
     if (canPlace(x)) h += `<label class="set"><div><div class="set-name">Show its location</div><div class="set-sub">${placeLine(x)}</div></div><input type="checkbox" data-dd-place="${esc(x.serial)}"${RIDplace.on(x.serial) ? ' checked' : ''}><span class="sw"></span></label>`;
     if (canPlace(x) && RIDplace.get(x.serial).at) { const m = RIDplace.far(x.serial); h += `<div class="set set-static"><div><div class="set-name">Farthest drone heard</div><div class="set-sub">From where it is now. It starts again when it moves.</div></div><div class="dd-value">${m ? RIDplace.say(m) : 'None yet'}</div></div>`; }
-    if (x.serial) h += `<button class="set go" data-dd="past"><div><div class="set-name">Past flights</div><div class="set-sub">${x.acct && hasPlan() ? 'What it heard, also with no phone near it' : 'What it heard while connected to this phone'}</div></div>${CHEV}</button>`;
+    if (x.serial) h += `<button class="set go" data-dd="past"><div><div class="set-name">Past flights</div><div class="set-sub">${planned(x) ? 'What it heard, also with no phone near it' : 'What it heard while connected to this phone'}</div></div>${CHEV}</button>`;
     if (x.link || phone()) {
       const w = linked(x) && (x.link.wifiList || {}).connected, way = linked(x) ? 'Search for networks' : x.link ? 'Search for networks. Needs Bluetooth.' : 'Pair it with this phone to search for networks';
       h += `<button class="set go" data-dd="${x.link ? 'wifi' : 'add'}"><div><div class="set-name">Wi-Fi</div><div class="set-sub">${w ? `Connected to ${esc(w)}` : way}</div></div>${CHEV}</button>`;
@@ -374,7 +462,7 @@ window.RIDmine = (function () {
   }
   /** Under "Show its location": how old the spot on the map is, or why there is none, and what it sends by itself (manage-13, manage-15). */
   function placeLine(x) {
-    const sends = !!(x.acct && x.acct.saysWhere && hasPlan());
+    const sends = planned(x) && !!x.acct.saysWhere;
     if (!RIDplace.on(x.serial)) return 'Puts it on your map. The map then opens on the area around it.' + (sends ? ' Switched off here, it still sends its location to your account.' : '');
     return whereLine(x) + (beside.has(x.serial) && tells() ? ' Your phone gives it to your account. Only the newest place is kept.' : sends ? ' It sends its location to your account by itself. Only the newest place is kept.' : '');
   }
@@ -390,20 +478,21 @@ window.RIDmine = (function () {
   // ---------- right after pairing: the way to its drones from anywhere, one step at a time (plan-12)
   let offer = '';   // the one paired a moment ago, until "Not now" or until every step is done
   const OK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
-  /** The step it is at: 0 sign in, 1 add it, 2 choose a plan. -1: nothing here for this user to do. */
+  /** The step it is at: 0 sign in, 1 add it, 2 the cloud plan. -1: nothing here for this user to do. */
   function nextStep(x) {
     if (!cloud || !x.link || x.link.addr !== offer) return -1;
     if (!signedIn()) return 0;
     if (!canChange()) return -1;
-    return !x.acct ? 1 : !hasPlan() && cloud.choosePlan() && !cloud.planOn() ? 2 : -1;
+    return !x.acct ? 1 : !planned(x) && cloud.choosePlan() ? 2 : -1;
   }
   function nextHtml(x) {
     const at = nextStep(x); if (at < 0) return '';
-    const steps = ['Sign in', 'Add it', ...(signedIn() && hasPlan() ? [] : ['Cloud plan'])], later = btn('later', 'Not now');
+    const o = at === 2 && cloud.planOffer(x.serial), free = !!o && o.days > 0;   // what the plan costs, and the free days this one still has
+    const steps = ['Sign in', 'Add it', ...(signedIn() && !cloud.choosePlan() ? [] : ['Cloud plan'])], later = btn('later', at === 2 ? 'Only Bluetooth' : 'Not now');
     const row = steps.map((s, i) => `<li class="${i < at ? 'done' : i === at ? 'on' : ''}"${i === at ? ' aria-current="step"' : ''}><i>${i < at ? OK : i + 1}</i>${s}</li>`).join('');
     const body = at === 1 ? addHtml(x, later)
-      : at ? `<div class="set-sub">It’s in your account. The last step is a cloud plan. The next page shows what it gives you and what it costs.</div>${buttons(btn('plan', 'Choose a plan', 'primary'), later)}`
-      : `<div class="set-sub">It’s paired, and this phone gets its drones whenever it is near. With an account and a cloud plan you also see them from anywhere.</div>${buttons(btn('signin', 'Sign in', 'primary'), later)}`;
+      : at ? `<div class="set-sub">It’s in your account. ${o ? `The cloud plan is ${free ? `free for ${o.days} days, then ` : ''}${o.month} a month or ${o.year} a year.` : 'The last step is a cloud plan. The next page shows what it gives you and what it costs.'} Without it you get its drones only while this phone is near it.</div>${buttons(btn('plan', free ? `Start ${o.days} days free` : 'See the cloud plan', 'primary'), later)}`
+      : `<div class="set-sub">It’s paired, and this phone gets its drones whenever it is near. With an account and a cloud plan you also see them from anywhere. A new drone detector gets its first 30 days free.</div>${buttons(btn('signin', 'Sign in', 'primary'), later)}`;
     return card(`<form class="set-key" data-dd-form="mine"><div class="set-name">See its drones from anywhere</div><ol class="nx">${row}</ol>${body}</form>`);
   }
   /** Putting a paired one in the account, with what stands in the way of it. */
@@ -418,7 +507,7 @@ window.RIDmine = (function () {
     if (cloud && nextStep(x) < 0) {
       let t;
       if (!signedIn()) t = signInHtml('Sign in to add it to your account and see what it hears from anywhere.');
-      else if (x.acct) t = `<div class="set-sub">${!hasPlan() ? NO_PLAN + choosePlan() : canChange() ? 'In your account. Everyone in the account sees what it hears, from anywhere.' : `In your account. ${NOT_YOU}`}</div>`;
+      else if (x.acct) t = `<div class="set-sub">${!planned(x) ? 'In your account. ' + (hasPlan() ? NOT_COVERED : NO_PLAN) + choosePlan() : canChange() ? 'In your account. Everyone in the account sees what it hears, from anywhere.' : `In your account. ${NOT_YOU}`}</div>`;
       else if (ui.all && !canChange()) t = '<div class="set-sub">Not in your account. An owner or admin of this account can add it.</div>';
       else t = addHtml(x);
       h += card(`<form class="set-key" data-dd-form="mine"><div class="set-name">Your account</div>${t}</form>`);
@@ -436,6 +525,7 @@ window.RIDmine = (function () {
     if (page !== onPage) turned(page);
     if (page === 'hh' && !x) { if (!signedIn() || ui.all || ui.note) set.back(); return; }   // deleted, here or on another phone
     if (x) set.title(x.name);
+    if (x ? linked(x) : page === 'mine' && paired().some(l => l.state === 'approved')) newest.look(x ? 3600e3 : 6 * 3600e3);
     if (page === 'add' && pairing) { const l = paired().find(l => l.addr === pairing); if (l) { pairing = ''; offer = l.addr; return openOne(l.key, l.addr, true); } }
     for (const [box, html] of PARTS[page] || []) put($(box), html(x));
     drawWifi();
@@ -460,6 +550,7 @@ window.RIDmine = (function () {
     if (!signedIn()) return;
     try {
       const all = await cloud.ask('handhelds.list'); if (mine !== ui) return;
+      for (const d of all) if (ui.all && d.cloud && !ui.all.some(o => o.serial === d.serial && o.cloud)) { justOn.add(d.serial); sinceRefused(d.serial, false); }
       Object.assign(ui, { all, at: Date.now(), note: '' });
       const gone = s => !all.some(d => d.serial === s) && !paired().some(l => l.serial === s);   // out of the account
       for (const s of RIDlive.list()) if (gone(s)) RIDlive.set(s, true);
@@ -526,6 +617,7 @@ window.RIDmine = (function () {
   function nearby() {   // with no cell signal too
     const now = Date.now(), here = new Set(), me = myPlace();
     beside.clear();
+    for (const x of every()) if (x.link) switchOn(x);
     for (const l of paired()) {
       if (l.lastAck && l.lastAck.cmd === 'settings.set') setAck.set(l.addr, l.lastAck);
       if (canPlace({ serial: l.serial, link: l })) RIDplace.add(l.serial, l.name);
@@ -565,7 +657,7 @@ window.RIDmine = (function () {
   const placeDue = () => signedIn() && hasPlan() && (ui.all ? RIDplace.list().some(s => !RIDplace.get(s).at && !heard.has(s)) : !ui.note);
   async function loadSettings() {
     const mine = asking, x = one();
-    if (!x || !x.acct || !hasPlan() || linked(x)) return;
+    if (!x || !planned(x) || linked(x)) return;
     try { const s = await cloud.ask('handhelds.settings', { serial: x.serial }); if (mine === asking) { ui.settings = s; draw(); } } catch (e) { /* the next look gets it */ }
   }
   async function cloudSet(serial, key, v) {
@@ -621,7 +713,7 @@ window.RIDmine = (function () {
   }
   async function remove(x) {
     const out = !!x.acct && canChange();   // it leaves the account too, for everyone
-    if (!confirm(out ? `Delete ${x.name}? It comes ${x.link ? 'off this phone and ' : ''}out of your account, for everyone in it. Anyone with its label code can then add it.`
+    if (!confirm(out ? `Delete ${x.name}? It comes ${x.link ? 'off this phone and ' : ''}out of your account, for everyone in it.${cloud.planLeaving(x.serial)} Anyone with its label code can then add it.`
       : `Delete ${x.name} from this phone? ${x.acct ? 'It stays in the account. ' : ''}To use it here again, hold its pair button for 5 seconds and add it again.`)) return;
     say.note = '';
     if (out) {
@@ -674,10 +766,11 @@ window.RIDmine = (function () {
   const ACTS = {
     all: () => set.open('mine'), add: () => { set.open('add'); draw(); }, again: loadList, look, allow: () => call('allowDetector'),
     signin: () => cloud.signIn(() => { set.back(); draw(); loadList(); }),
-    rename, beep, delete: remove, connect: x => call('handheldConnect', x.link.addr), wifi: x => openWifi(x),
+    rename, beep, delete: remove, connect: x => call('handheldConnect', x.link.addr), net: x => connect(x), wifi: x => openWifi(x),
     past: x => { set.hide(); window.RIDpast.open({ by: x.serial, back: () => { set.show(); draw(); } }); },
+    'upd-now': x => { const o = newest.of(x.link).offer; if (o) newest.send(x.link, o); },
     'upd-pick': x => call('hhUpdatePick', x.link.addr), 'upd-go': x => call('hhUpdateStart', x.link.addr), 'upd-cancel': x => call('hhUpdateCancel', x.link.addr),
-    plan: () => cloud.choosePlan()(), later() { offer = ''; },
+    plan: x => cloud.choosePlan()(x && x.serial ? [x.serial] : null), later() { offer = ''; },
     sw() { const n = Date.now(); taps = n - tapAt < 1500 ? taps + 1 : 1; tapAt = n; if (taps >= 5) files = true; },
   };
   box.addEventListener('click', e => {
@@ -789,7 +882,9 @@ window.RIDmine = (function () {
     /** cloud.js: { ask, tell, signedIn, hasPlan, offline, canChange, look, signIn(then) } */
     cloud(c) { cloud = c; draw(); },
     /** Called with every state from the phone app. */
-    tick() { nearby(); draw(); },
+    tick() { paired().forEach(newest.watch); nearby(); draw(); },
+    /** Where our update server is, from cloud.js. */
+    updatesFrom(address) { newest.from(address); draw(); },
     places, placeDue,
     /** Every drone detector here, linked to this phone or in the account: for the Notifications page. */
     mine: () => every().filter(x => x.serial).map(x => ({ serial: x.serial, name: x.name })),
@@ -799,7 +894,7 @@ window.RIDmine = (function () {
     show(serial) { set.open('main'); openOne(serial); },
     /** Their role in the account, or being signed in, may have changed. */
     changed() { if (signedIn() && !ui.all) loadList(); draw(); },
-    closeWifi, reach,
+    closeWifi, reach, goingOnline,
     /** For "Past flights" (app.js): the account's drone detectors, and the flights they sent to the cloud. */
     ready: () => signedIn() && hasPlan(), list: () => ui.all || [], load: loadList,
     flights: (serial, drone, before) => cloud.ask('drones.history', { limit: 100, ...(serial ? { serial } : {}), ...(drone ? { drone } : {}), ...(before ? { before } : {}) }),
@@ -807,6 +902,7 @@ window.RIDmine = (function () {
     /** Signed out: nothing of the account stays on the screen or in memory. */
     forget() {
       for (const s of RIDplace.known()) if (!paired().some(l => l.serial === s)) RIDplace.drop(s);
+      offSince.clear(); triedAt.clear(); justOn.clear(); inCloud.clear(); for (const s of Object.keys(refused)) sinceRefused(s, false);
       heard.clear(); seek++; ui = fresh(); say = { note: '', beep: '', busy: '' }; turn++; asking++; hold = 0; offer = ''; draw();
     },
   };

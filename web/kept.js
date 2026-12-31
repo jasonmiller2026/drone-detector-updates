@@ -38,6 +38,7 @@ window.RIDkept = function ({ key, field, get, put, refused, changed }) {
         try { await put(cloud.tell, k, v || null); }
         catch (e) { if (!e.type || /^HTTP|^INTERNAL/.test(e.type)) throw e; no = e; }
         if (mine !== s) return;
+        s.v = null;   // the next look fetches the list again: when somebody has undone this change, the version is the one from before it
         if (!no) { if (v) s[field][k] = v; else delete s[field][k]; }
         if (s.todo[k] === v) delete s.todo[k];   // not when it was changed again meanwhile
         save();

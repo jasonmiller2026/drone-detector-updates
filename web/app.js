@@ -326,6 +326,7 @@
   GM.attach(map);
   // property lines and owner names (parcels.js); toast is a function declaration further down
   const PARCELS = window.RIDparcels({ map, store, esc, log, toast, haptic });
+  RIDreports.set({ toast, log });
   window.RIDland = PARCELS;   // cloud.js gives it the way to our cloud
   const EMPTY = { type: 'FeatureCollection', features: [] };
   const fc = features => ({ type: 'FeatureCollection', features });
@@ -1627,6 +1628,7 @@
   const WIND = { data: null, at: 0, open: false };
   async function loadWind() {
     if (S.settings.wind === false) { $('#wind').classList.add('hidden'); return; }
+    if (document.hidden) return;   // nobody is looking: the phone's place stays on the phone (wx-2)
     const p = me(), c = p ? [p.lat, p.lon] : S.mapReady ? [map.getCenter().lat, map.getCenter().lng] : null;
     if (!c) return;
     try {
@@ -1670,6 +1672,7 @@
   $('#wind').addEventListener('click', () => { WIND.open = !WIND.open; haptic(); renderWind(); });
   map.on('rotate', () => { if (WIND.data) renderWind(); });
   setInterval(loadWind, 10 * 60 * 1000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && WIND.asked && Date.now() - WIND.at >= 10 * 60 * 1000) loadWind(); });
 
 
   // tap the map: the airspace at that spot, on a card with an X to close it
@@ -1708,21 +1711,11 @@
   function log(tag, msg) { try { if (A && A.log) A.log(tag, String(msg)); else console.warn(tag, msg); } catch (e) { } }
   window.addEventListener('error', e => log('JS', `${e.message} (${(e.filename || '').split('/').pop()}:${e.lineno})`));
   window.addEventListener('unhandledrejection', e => log('JS', 'promise: ' + (e.reason && e.reason.message || e.reason)));
-  let reportName = '';
-  $('#btn-report').addEventListener('click', () => {
+  $('#btn-report').addEventListener('click', () => {   // reports.js does the rest
     haptic();
-    if (!A) { toast('Reports save on the phone app only.'); return; }
-    $('#settings').classList.add('hidden');   // close Settings first so the screenshot shows the map
-    setTimeout(() => { toast('Saving a screenshot…', 1500); setTimeout(() => A.report(''), 150); }, 450);
-  });
-  const repModal = $('#report');
-  repModal.addEventListener('click', e => { if (e.target === repModal || e.target.closest('[data-close]')) repModal.classList.add('hidden'); });
-  $('#btn-report-save').addEventListener('click', () => {
-    const note = $('#report-note').value.trim();
-    if (note && A && reportName) A.reportNote(reportName, note);
-    repModal.classList.add('hidden');
-    $('#report-note').value = '';
-    toast('Report saved. Plug the phone into the Mac and I can see it.');
+    if (!A) { toast('Reports go out from the phone app only.'); return; }
+    $('#settings').classList.add('hidden');   // close Settings first so the picture shows the map
+    setTimeout(() => { toast('Taking a picture of the screen…', 1500); setTimeout(() => A.report(''), 150); }, 450);
   });
 
   // ------------------------------------------------------------------ markers
@@ -4216,9 +4209,7 @@
       else if (u.appReady && S.updToasted !== u.appReadyName) { S.updToasted = u.appReadyName; toast(`Update ${esc(u.appReadyName)} is ready. Tap the round button at the top right, then Install update.`, 7000); }
     },
     onReport(ok, name) {
-      if (!ok) { toast('Could not save the report.'); return; }
-      reportName = name;
-      repModal.classList.remove('hidden');
+      if (ok) RIDreports.open(name); else toast('Could not save the report.');
     },
     setInsets(t, b) {
       setTimeout(placeAttrib, 50);

@@ -1005,7 +1005,7 @@ body.is-3d #controls .c3d { display: grid; }
 
 /* My drone detectors (detectors.js) */
 .dd-gap { margin: 12px 2px; }
-#account .btn, #people .btn, #delete-account .btn, #plan .btn { flex: auto; padding: 0 14px; }
+#account .btn, #people .btn, #delete-account .btn, #plan .btn, #plan-terms .btn, #plan-after .btn { flex: auto; padding: 0 14px; }
 /* The cloud plan (plan.js) */
 .nx { display: flex; gap: 6px; margin: 12px 0 10px; padding: 0; list-style: none; }   /* the steps right after pairing (plan-12) */
 .nx li { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 5px; position: relative; font-size: 12.5px; color: var(--muted); }
@@ -1014,12 +1014,18 @@ body.is-3d #controls .c3d { display: grid; }
 .nx .on, .nx .done { color: var(--text); } .nx .on i { border-color: var(--dc); background: var(--dc); color: #fff; }
 .nx .done i { border-color: var(--ok); background: var(--ok); } .nx .done + li::before { background: var(--ok); }
 .nx svg { width: 15px; height: 15px; fill: none; stroke: #fff; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
-.plan-preview { display: flex; align-items: center; gap: 9px; margin-top: 12px; font-size: 12.5px; line-height: 1.4; color: var(--muted); }
-.plan-preview .chip { flex: none; margin: 0; }
-#plan-choose .del-list { margin: 8px 0 10px; }
+.plan-test { display: flex; align-items: center; gap: 9px; margin-top: 12px; font-size: 12.5px; line-height: 1.4; text-align: left; color: var(--muted); }
+.plan-test .chip { flex: none; margin: 0; }
+#plan .set > .btn { flex: none; width: auto; min-width: 84px; }
+#plan .del-list { margin: 8px 0 10px; }
+.plan-ok { font-weight: 650; color: var(--ok) !important; } .plan-bad { font-weight: 650; color: var(--bad) !important; }
+.plan-for { margin: 10px 0 6px; } .plan-for .set { padding-left: 0; padding-right: 0; }
+.plan-terms p { margin: 0 0 11px; font-size: 14.5px; line-height: 1.5; } .plan-terms .first { font-size: 16px; font-weight: 650; }
+.plan-yes { display: flex; align-items: flex-start; gap: 12px; min-height: 48px; margin-top: 4px; padding: 13px 0; border-top: 1px solid var(--line2); font-size: 14.5px; line-height: 1.45; cursor: pointer; }
+.set-key .plan-yes input { flex: none; width: 24px; height: 24px; margin: 0; padding: 0; box-shadow: none; accent-color: var(--brand); }
 .pay-row { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; font-variant-numeric: tabular-nums; }
-.pay-sum { margin: 4px 0 6px; padding-top: 11px; border-top: 1px solid var(--line2); font-size: 18px; font-weight: 700; }
-.plan-done { text-align: center; padding: 22px 6px; } .plan-done .plan-preview { justify-content: center; text-align: left; }
+.pay-row + .pay-row { border-top: 1px solid var(--line2); } .pay-row small { font-size: 12.5px; color: var(--muted); }
+.plan-done { text-align: center; padding: 22px 6px; } .plan-done .set-sub { margin-top: 8px; } .plan-done .set-buttons, .plan-done .plan-test { justify-content: center; }
 .plan-done svg { display: block; width: 54px; height: 54px; margin: 0 auto 10px; } .plan-done circle { fill: var(--live); } .plan-done path { fill: none; stroke: #fff; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .btn.danger { color: #fca5a5; } [data-theme="light"] .btn.danger { color: #b91c1c; }
 .del-h { margin-top: 12px; font-size: 13px; font-weight: 650; }
